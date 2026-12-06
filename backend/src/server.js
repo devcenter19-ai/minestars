@@ -95,9 +95,12 @@ app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
   try {
     await c.beginTransaction();
     const [existing]=await c.execute('SELECT block_key FROM world_blocks WHERE user_id=? AND x=? AND y=? FOR UPDATE',[req.user.sub,x,y]);
+    const rewardKey=existing[0]?.block_key||'block-dirt';
     if(existing[0]) await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
     else await c.execute('INSERT INTO world_removed(user_id,x,y) VALUES(?,?,?) ON DUPLICATE KEY UPDATE x=VALUES(x)',[req.user.sub,x,y]);
-    await c.commit(); res.json({success:true,x,y,blockKey:existing[0]?.block_key||'block-dirt'});
+    const rewardName=rewardKey==='block-stone'?'Kamień':rewardKey==='block-wood'?'Deski dębowe':'Ziemia';
+    await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,\'common\',1) ON DUPLICATE KEY UPDATE quantity=quantity+1',[req.user.sub,rewardKey,rewardName]);
+    await c.commit(); res.json({success:true,x,y,blockKey:rewardKey});
   } catch(e){await c.rollback();throw e;} finally{c.release();}
 }));
 app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
