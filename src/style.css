@@ -49,3 +49,45 @@
 .product-art .mc-item-texture{border:0;background:transparent;box-shadow:none}
 .item .mc-item-texture{border-radius:2px}
 @media(max-width:650px){.inventory-item{min-height:120px}.inventory-tabs button{padding:7px 8px;font-size:7px}.mc-item-texture{border-width:1px}}
+
+
+/* In-game Minecraft HUD, jump and fullscreen */
+.mmo-scene{position:relative;overflow:hidden}
+.mc-hud{position:absolute;z-index:5;left:14px;top:12px;display:flex;align-items:flex-start;gap:12px;pointer-events:none;color:#fff;text-shadow:2px 2px #242016;font:800 12px monospace}
+.mc-hud-player{min-width:145px;padding:8px 10px;background:#171914b8;border:2px solid #b5a078;box-shadow:inset 0 0 0 1px #17140f;display:grid;grid-template-columns:1fr auto;gap:5px}
+.mc-hud-player i{grid-column:1/3;height:8px;background:#442727;border:1px solid #16120e}
+.mc-hud-player i em{display:block;height:100%;background:linear-gradient(#ff8585,#c52c35);box-shadow:0 0 5px #ff5b5b}
+.mc-hud-bars{display:flex;gap:7px;flex-wrap:wrap;padding:8px;background:#171914b8;border:2px solid #b5a078}
+.mc-hud-bars span{white-space:nowrap}
+.fullscreen-toggle{position:absolute;z-index:7;right:12px;top:12px;width:38px;height:38px;display:grid;place-items:center;border:2px solid #d6bd80;background:#29251ddd;color:#f8e6bb;box-shadow:0 2px 7px #0009}
+.jump-button{position:absolute;z-index:4;right:88px;bottom:15px;width:58px;height:58px;border:2px solid #d6bd80;border-radius:50%;background:radial-gradient(#655338,#30291e);color:#f4dfaa;display:grid;place-items:center;box-shadow:0 3px 12px #0009;touch-action:manipulation}
+.jump-button small{font:700 7px Manrope;letter-spacing:1px;margin-top:-8px}
+.mc-inventory-layout{display:grid;grid-template-columns:145px minmax(0,1fr);gap:14px;align-items:start}
+.mc-equipment{display:grid;gap:12px}
+.mc-avatar-preview{height:190px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:linear-gradient(#7e9fbd,#c3d2d7 55%,#6e8750 56%);border:2px solid #77613e;image-rendering:pixelated}
+.mc-avatar-head{width:42px;height:42px;background:#c8956d;border:5px solid #634a37;box-shadow:inset -7px -5px #a87455}
+.mc-avatar-body{width:54px;height:62px;background:#345d8b;border:4px solid #203c5c}
+.mc-avatar-legs{width:54px;height:40px;background:linear-gradient(90deg,#514238 0 44%,#a28b72 44% 56%,#514238 56%);border:3px solid #342a22}
+.mc-equip-slots{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
+.mc-equip-slots span{height:49px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#39352b;border:2px solid #16140f;color:#f0dfb8;font-size:17px}
+.mc-equip-slots small{font:7px Manrope;color:#d4c49f}
+.mc-inventory-layout .inventory-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.mmo-shell:fullscreen{width:100vw;height:100vh;max-width:none;display:flex;flex-direction:column;background:#171914}
+.mmo-shell:fullscreen .mmo-scene{flex:1;min-height:0}
+.mmo-shell:fullscreen .mmo-canvas{height:100%;width:100%;aspect-ratio:auto}
+.mmo-shell:fullscreen .mmo-hotbar-wrap{flex-shrink:0}
+@media(max-width:650px){
+ .mc-hud{left:7px;top:7px;gap:5px;font-size:9px}
+ .mc-hud-player{min-width:105px;padding:5px}
+ .mc-hud-bars{gap:4px;padding:5px;max-width:175px}
+ .fullscreen-toggle{right:7px;top:7px;width:32px;height:32px}
+ .jump-button{right:76px;bottom:12px;width:51px;height:51px}
+ .mc-inventory-layout{grid-template-columns:88px minmax(0,1fr);gap:8px}
+ .mc-avatar-preview{height:145px}
+ .mc-avatar-head{width:30px;height:30px}
+ .mc-avatar-body{width:40px;height:46px}
+ .mc-avatar-legs{width:40px;height:30px}
+ .mc-inventory-layout .inventory-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ .mc-equip-slots span{height:43px;font-size:14px}
+ .mmo-shell:fullscreen .mmo-hotbar-wrap{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+}
