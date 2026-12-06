@@ -28,7 +28,7 @@ function Auth({onLogin}:{onLogin:(token:string)=>void}){
 type WorldBlock={x:number;y:number;blockKey:string};
 const BLOCKS=[{key:'block-dirt',name:'Ziemia',icon:'▦'},{key:'block-stone',name:'Kamień',icon:'◈'},{key:'block-wood',name:'Drewno',icon:'▤'}];
 function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;inventory:Item[];onMove:(x:number,y:number)=>void;onRefresh:()=>void}){
- const canvas=useRef<HTMLCanvasElement>(null),pos=useRef({x:user.x,y:user.y}),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>(),lastMove=useRef(0);
+ const canvas=useRef<HTMLCanvasElement>(null),pos=useRef({x:user.x,y:user.y}),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>(),lastMove=useRef(0),lastSave=useRef(0);
  const [coords,setCoords]=useState({x:user.x,y:user.y});const [blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]),[selected,setSelected]=useState(0),[bagOpen,setBagOpen]=useState(false),[target,setTarget]=useState<{x:number;y:number}|null>(null),[action,setAction]=useState(''),[hint,setHint]=useState(''),[hotbar,setHotbar]=useState<(string|null)[]>(()=>{try{return JSON.parse(localStorage.getItem('ms_hotbar')||'null')||['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}catch{return ['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}});
  const direction=useRef({x:0,y:1});const [joyVisual,setJoyVisual]=useState({x:0,y:0});
  useEffect(()=>{pos.current={x:user.x,y:user.y};setCoords({x:user.x,y:user.y})},[user.x,user.y]);
@@ -62,7 +62,7 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
    blocks.forEach(b=>{const sx=b.x*32-camX,sy=b.y*32-camY;if(sx<-40||sy<-40||sx>c.width+40||sy>c.height+40)return;ctx.fillStyle=b.blockKey==='block-stone'?'#9b9e98':b.blockKey==='block-wood'?'#87603b':'#9a7048';ctx.fillRect(sx+2,sy+2,28,28);ctx.strokeStyle='#473e2e';ctx.strokeRect(sx+2,sy+2,28,28);ctx.fillStyle='#ffffff33';ctx.fillRect(sx+4,sy+4,24,3);});
    if(target){const sx=target.x*32-camX,sy=target.y*32-camY;ctx.strokeStyle='#f6e5a0';ctx.lineWidth=2;ctx.strokeRect(sx+2,sy+2,28,28)}
    const cx=c.width/2,cy=c.height/2;ctx.fillStyle='#0006';ctx.beginPath();ctx.ellipse(cx,cy+13,11,5,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#47352b';ctx.fillRect(cx-8,cy-7,16,18);ctx.fillStyle='#d7a47c';ctx.fillRect(cx-7,cy-17,14,13);ctx.fillStyle='#30251f';ctx.fillRect(cx-8,cy-20,16,6);ctx.fillStyle='#375b91';ctx.fillRect(cx-7,cy+2,14,10);ctx.fillStyle='#d8e6d2';ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.fillText(user.minecraftUsername||'Wędrowiec',cx,cy-25);
-   if(t-lastMove.current>500){setCoords({x:Math.round(px),y:Math.round(py)});if(len>.08)onMove(Math.round(px),Math.round(py));lastMove.current=t}
+   if(t-lastMove.current>500){setCoords({x:Math.round(px),y:Math.round(py)});lastMove.current=t}if(len>.08&&t-lastSave.current>1300){onMove(Math.round(px),Math.round(py));lastSave.current=t}
    raf=requestAnimationFrame(frame);
   };raf=requestAnimationFrame(frame);return()=>{cancelAnimationFrame(raf);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up)};
  },[blocks,removed,target,user.minecraftUsername,onMove]);
