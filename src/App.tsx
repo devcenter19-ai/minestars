@@ -48,7 +48,7 @@ function World({user,onMove}:{user:User;onMove:(x:number,y:number)=>void}){
     if(!tree&&!rock&&!water&&n>.67){ctx.fillStyle=n>.73?'#e7c77b':'#d99ca7';ctx.fillRect(sx+9,sy+13,4,4);ctx.fillRect(sx+21,sy+20,4,4)}
    }
    const cx=c.width/2,cy=c.height/2;ctx.fillStyle='#18251c99';ctx.fillRect(cx-10,cy+10,20,5);ctx.fillStyle='#513827';ctx.fillRect(cx-8,cy-11,16,16);ctx.fillStyle='#d2a17a';ctx.fillRect(cx-7,cy-10,14,12);ctx.fillStyle='#35251e';ctx.fillRect(cx-8,cy-12,16,5);ctx.fillStyle='#344f85';ctx.fillRect(cx-6,cy+4,12,10);ctx.fillStyle='white';ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.fillText(user.minecraftUsername||'Wędrowiec',cx,cy+29);
-   save+=dt;if(save>24){save=0;onMove(Math.round(p.x),Math.round(p.y))}
+   save+=dt;if(save>180){save=0;onMove(Math.round(p.x),Math.round(p.y))}
    raf=requestAnimationFrame(draw);
   };raf=requestAnimationFrame(draw);
   return()=>{cancelAnimationFrame(raf);window.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup)};
