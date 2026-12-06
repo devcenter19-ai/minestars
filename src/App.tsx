@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SkinViewer, IdleAnimation } from 'skinview3d';
-import { Activity, Backpack, Check, ChevronRight, Coins, Heart, LogOut, Mail, LockKeyhole, Settings, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, ScrollText, Globe2, Shield, X, Gamepad2, MapPin, Trophy, Leaf, Pickaxe, Apple, Gem, Volume2, VolumeX, ArrowUp, ArrowDown, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Activity, Backpack, LogOut, Check, ChevronRight, Coins, Heart, LogOut, Mail, LockKeyhole, Settings, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, ScrollText, Globe2, Shield, X, Gamepad2, MapPin, Trophy, Leaf, Pickaxe, Apple, Gem, Volume2, VolumeX, ArrowUp, ArrowDown, ArrowLeft, ArrowRight } from 'lucide-react';
 
 type User = { id:number; email:string; minecraftUsername:string|null; mcoins:number; level:number; experience:number; health:number; hunger:number; energy:number };
 type Overview = { user:User; inventory:{itemKey:string;itemName:string;rarity:string;quantity:number}[]; quests:{id:string;title:string;description:string;reward:number;progress:number;total:number;done:boolean}[] };
