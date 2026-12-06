@@ -58,6 +58,8 @@ app.post('/api/link/minecraft',auth,asyncRoute(async(req,res)=>{
     const [taken]=await c.execute('SELECT id FROM users WHERE minecraft_username=? AND id<>? FOR UPDATE',[nick,req.user.sub]);
     if(taken[0]){await c.rollback();return res.status(409).json({error:'Ten nick jest przypisany do innego konta.'});}
     await c.execute('UPDATE users SET minecraft_username=? WHERE id=?',[nick,req.user.sub]);
+    const [linkQuest]=await c.execute('SELECT id FROM quests WHERE quest_key=?',['link-account']);
+    if(linkQuest[0]) await c.execute('INSERT INTO user_quests(user_id,quest_id,progress) VALUES(?,?,1) ON DUPLICATE KEY UPDATE progress=GREATEST(progress,1)',[req.user.sub,linkQuest[0].id]);
     await c.execute('DELETE FROM zajmij WHERE code=?',[code]);
     await c.commit();res.json({success:true,minecraftUsername:nick});
   }catch(e){await c.rollback();throw e;}finally{c.release();}
@@ -65,6 +67,8 @@ app.post('/api/link/minecraft',auth,asyncRoute(async(req,res)=>{
 
 app.get('/api/game/overview',auth,asyncRoute(async(req,res)=>{
   const u=await getUser(req.user.sub);if(!u)return res.status(404).json({error:'Konto nie istnieje.'});
+  const [visitQuest]=await pool.execute('SELECT id FROM quests WHERE quest_key=?',['daily-visit']);
+  if(visitQuest[0]) await pool.execute('INSERT INTO user_quests(user_id,quest_id,progress) VALUES(?,?,1) ON DUPLICATE KEY UPDATE progress=GREATEST(progress,1)',[u.id,visitQuest[0].id]);
   const [inventory]=await pool.execute('SELECT item_key AS itemKey,item_name AS itemName,rarity,quantity FROM inventory WHERE user_id=? AND quantity>0 ORDER BY id',[u.id]);
   const [quests]=await pool.execute(`SELECT q.quest_key AS id,q.title,q.description,q.reward,
     COALESCE(p.progress,0) AS progress,q.target,
@@ -77,7 +81,8 @@ app.get('/api/game/overview',auth,asyncRoute(async(req,res)=>{
 app.put('/api/game/position',auth,asyncRoute(async(req,res)=>{
   const x=Math.max(0,Math.min(9999,Math.floor(Number(req.body.x)))), y=Math.max(0,Math.min(9999,Math.floor(Number(req.body.y))));
   if(!Number.isFinite(x)||!Number.isFinite(y))return res.status(400).json({error:'Nieprawidłowa pozycja.'});
-  await pool.execute('UPDATE users SET position_x=?,position_y=? WHERE id=?',[x,y,req.user.sub]);res.json({success:true,x,y});
+  const c=await pool.getConnection();
+  try { await c.beginTransaction(); const [old]=await c.execute('SELECT position_x,position_y FROM users WHERE id=? FOR UPDATE',[req.user.sub]); if(!old[0]){await c.rollback();return res.status(404).json({error:'Konto nie istnieje.'});} const distance=Math.abs(x-old[0].position_x)+Math.abs(y-old[0].position_y); await c.execute('UPDATE users SET position_x=?,position_y=? WHERE id=?',[x,y,req.user.sub]); const [q]=await c.execute('SELECT id,target FROM quests WHERE quest_key=?',['first-steps']); if(q[0]&&distance>0) await c.execute('INSERT INTO user_quests(user_id,quest_id,progress) VALUES(?,?,LEAST(?,?)) ON DUPLICATE KEY UPDATE progress=LEAST(?,progress+?)',[req.user.sub,q[0].id,distance,q[0].target,q[0].target,distance]); await c.commit(); res.json({success:true,x,y}); } catch(e){await c.rollback();throw e;} finally{c.release();}
 }));
 
 app.post('/api/quests/:key/claim',auth,asyncRoute(async(req,res)=>{
