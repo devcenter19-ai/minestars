@@ -154,7 +154,8 @@ app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
     else {
       key=naturalBlock(x,y);
       if(!key){await c.rollback();return res.status(404).json({error:'Na tym polu nie ma obiektu do zniszczenia.'});}
-      await c.execute('INSERT IGNORE INTO world_removed(user_id,x,y) VALUES(?,?,?)',[req.user.sub,x,y]);
+      const [removedResult]=await c.execute('INSERT IGNORE INTO world_removed(user_id,x,y) VALUES(?,?,?)',[req.user.sub,x,y]);
+      if(!removedResult.affectedRows){await c.rollback();return res.status(404).json({error:'Ten obiekt został już zniszczony.'});}
     }
     const names={'block-dirt':'Ziemia','block-stone':'Kamień','block-wood':'Drewno','block-leaves':'Liście'};
     await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,1) ON DUPLICATE KEY UPDATE quantity=quantity+1',[req.user.sub,key,names[key]||'Blok','common']);
