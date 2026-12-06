@@ -56,7 +56,7 @@ function textureImage(name:string){
 }
 function skinImage(nick:string){
  const key='skin:'+nick;
- if(!textureCache[key]){const img=new Image();img.crossOrigin='anonymous';img.src='https://minotar.net/skin/'+encodeURIComponent(nick);textureCache[key]=img;}
+ if(!textureCache[key]){const img=new Image();img.src='https://minotar.net/skin/'+encodeURIComponent(nick);textureCache[key]=img;}
  return textureCache[key];
 }
 function TextureIcon({itemKey,itemName,size=32}:{itemKey:string;itemName?:string;size?:number}){
