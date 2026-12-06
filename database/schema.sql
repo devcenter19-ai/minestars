@@ -90,3 +90,12 @@ INSERT IGNORE INTO shop_products(product_key,name,description,price,rarity,item_
  ('forest-cape','Peleryna Leśnego Wędrowca','Kosmetyczna peleryna w kolorach natury',250,'rare','cape-forest',1),
  ('emerald-aura','Szmaragdowa aura','Efekt kosmetyczny wokół postaci',400,'epic','aura-emerald',2),
  ('golden-pet','Złoty towarzysz','Mały złoty towarzysz do profilu',600,'legendary','pet-golden',3);
+
+CREATE TABLE IF NOT EXISTS world_blocks (
+ user_id BIGINT UNSIGNED NOT NULL,
+ x SMALLINT UNSIGNED NOT NULL,
+ y SMALLINT UNSIGNED NOT NULL,
+ block_key VARCHAR(64) NOT NULL,
+ PRIMARY KEY(user_id,x,y),
+ CONSTRAINT fk_world_blocks_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
