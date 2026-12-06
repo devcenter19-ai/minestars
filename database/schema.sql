@@ -99,3 +99,14 @@ CREATE TABLE IF NOT EXISTS world_blocks (
  PRIMARY KEY(user_id,x,y),
  CONSTRAINT fk_world_blocks_user FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+-- Starter blocks for accounts created before this world update.
+INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity)
+SELECT id,'block-dirt','Ziemia','common',24 FROM users
+ON DUPLICATE KEY UPDATE quantity=GREATEST(quantity,24);
+INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity)
+SELECT id,'block-stone','Kamień','common',16 FROM users
+ON DUPLICATE KEY UPDATE quantity=GREATEST(quantity,16);
+INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity)
+SELECT id,'block-wood','Drewno','uncommon',12 FROM users
+ON DUPLICATE KEY UPDATE quantity=GREATEST(quantity,12);
