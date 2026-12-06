@@ -14,3 +14,38 @@
 .game-hint{position:absolute;left:50%;top:48px;transform:translateX(-50%);padding:7px 12px;border:1px solid #d2bd85;border-radius:4px;background:#252219eF;color:#f6e8c2;font-size:10px;z-index:4;white-space:nowrap;animation:hintfade 2.8s forwards;pointer-events:none}@keyframes hintfade{0%,75%{opacity:1}100%{opacity:0}}
 .mmo-modal-bg{position:fixed;inset:0;z-index:30;background:#080b08c9;display:grid;place-items:center;padding:15px}.mmo-inventory{width:min(650px,100%);max-height:min(80vh,680px);overflow:auto;border:2px solid #92794c;border-radius:8px;background:linear-gradient(145deg,#29271f,#171a16);box-shadow:0 20px 70px #000b;padding:17px}.mmo-modal-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #6e5d3d;padding-bottom:12px}.mmo-modal-head small{font:700 8px Manrope;letter-spacing:1.5px;color:#c1a977}.mmo-modal-head h2{font:700 22px Manrope;color:#f0dfb8;margin:5px 0 0}.mmo-modal-head>button{border:1px solid #8e754a;border-radius:4px;background:#342c20;color:#f2dfb6;font-size:24px;width:34px;height:34px}.inventory-tabs{display:flex;gap:17px;padding:13px 0;color:#a89b7b;font:700 8px Manrope;letter-spacing:1px}.inventory-tabs .active{color:#e8d39e;border-bottom:2px solid #d5b66e;padding-bottom:5px}.inventory-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.inventory-item{min-height:112px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:10px;border:1px solid #625438;border-radius:5px;background:linear-gradient(145deg,#343126,#22241e);color:#eee0bc;text-align:left}.inventory-item>b{font:23px Georgia;color:#e4cc8f}.inventory-item strong{font-size:10px}.inventory-item small{font-size:9px;color:#c5b58c}.inventory-item em{font:700 7px Manrope;letter-spacing:.5px;color:#b9d88b;font-style:normal;margin-top:auto}.inventory-item:hover{border-color:#e0c47e;background:#423b2a}.inventory-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:15px;padding-top:12px;border-top:1px solid #594b32;color:#b8aa89;font-size:9px}.inventory-close{padding:9px 13px;border:1px solid #92794c;border-radius:4px;background:#413625;color:#efdfb9;font:700 8px Manrope;letter-spacing:1px}
 @media(max-width:650px){.mmo-topline{height:34px;padding:0 9px;font-size:8px}.mmo-topline small{display:none}.mmo-canvas{aspect-ratio:4/3;min-height:300px;object-fit:cover}.scene-help{top:8px;right:8px;font-size:6px;padding:5px}.joystick-area{left:10px;bottom:12px;width:94px;height:94px}.joy-ring{width:64px;height:64px}.joy-knob{width:30px;height:30px}.action-button{right:12px;bottom:67px;width:56px;height:56px}.bag-open{right:9px;bottom:9px;padding:8px}.mmo-hotbar-wrap{padding:7px}.mmo-hotbar{gap:3px}.hot-slot{aspect-ratio:1.05}.hot-slot b{font-size:17px}.hot-slot small{font-size:7px;left:3px}.hot-slot span{font-size:8px}.hotbar-caption{font-size:7px}.selected-item{font-size:8px}.inventory-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.inventory-bottom{align-items:flex-start;flex-direction:column}.game-hint{top:40px;font-size:9px}}
+
+/* Minecraft-inspired inventory, item icons and pixel UI */
+.mc-item-texture{position:relative;display:inline-grid;flex:0 0 auto;place-items:center;overflow:hidden;background:#292b28;border:2px solid #171916;box-shadow:inset 2px 2px #ffffff22,inset -2px -2px #0008;image-rendering:pixelated;vertical-align:middle}
+.mc-item-texture img{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.mc-item-texture:has(img:only-child){background:#292b28}
+.mc-item-texture[data-fallback]:not(:has(img)){color:#d8d0b4;font:800 16px monospace}
+.hot-slot-texture{display:grid;place-items:center;width:100%;height:100%;font-size:0!important}
+.hot-slot-texture .mc-item-texture{border:0;box-shadow:none;background:transparent}
+.empty-slot-plus{font:20px monospace;color:#aaa18a}
+.inventory-tabs{gap:7px}
+.inventory-tabs button{border:1px solid #5b503a;border-radius:3px;padding:7px 10px;background:#211f19;color:#a89b7b;font:700 8px Manrope;letter-spacing:1px}
+.inventory-tabs button.active{background:#55452b;border-color:#d5b66e;color:#ffe9b3}
+.inventory-item{position:relative;min-height:132px;border-radius:3px;background:#292820;box-shadow:inset 2px 2px #ffffff14,inset -2px -2px #0008}
+.inventory-item>.mc-item-texture{align-self:center;margin:3px auto 5px}
+.inventory-item strong{font-size:10px;text-shadow:1px 1px #000}
+.inventory-item em{font-size:7px}
+.inventory-item:hover{transform:translateY(-1px);border-color:#e5c777;filter:brightness(1.12)}
+.mmo-inventory{border-radius:3px;border:3px solid #79613d;background:#c6b99b;color:#292319;box-shadow:0 0 0 2px #17140f,0 20px 70px #000b}
+.mmo-modal-head{border-color:#887653}
+.mmo-modal-head small{color:#675334}
+.mmo-modal-head h2{color:#302719;text-shadow:1px 1px #e6d9bb}
+.mmo-modal-head>button,.inventory-close{border-radius:2px;background:#4b3b26;border-color:#9c8050}
+.inventory-bottom{border-color:#8f7c5b;color:#54452f}
+.inventory-item{color:#f3e5bf}
+.mmo-hotbar-wrap{background:#29251d;border-top:3px solid #78613e}
+.hot-slot{border-radius:2px;background:#3a352b;border:2px solid #15130f;box-shadow:inset 1px 1px #ffffff1c,inset -2px -2px #0009}
+.hot-slot.chosen{border:2px solid #fff0a8;box-shadow:0 0 0 1px #17130b,0 0 0 3px #d8b45d,0 0 13px #e9c46b88}
+.hot-slot small{color:#f0dfb8;text-shadow:1px 1px #000}
+.hot-slot span{color:#fff;text-shadow:1px 1px #000}
+.selected-item{color:#f3e6c6}
+.profile-hero{border-radius:3px;border:2px solid #79613d;background:radial-gradient(ellipse at 50% 45%,#344b2c,#1c2118 70%)}
+.profile-hero h2{color:#f4e4bc;text-shadow:1px 2px #000}
+.product-art .mc-item-texture{border:0;background:transparent;box-shadow:none}
+.item .mc-item-texture{border-radius:2px}
+@media(max-width:650px){.inventory-item{min-height:120px}.inventory-tabs button{padding:7px 8px;font-size:7px}.mc-item-texture{border-width:1px}}
