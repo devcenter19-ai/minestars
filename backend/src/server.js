@@ -8,102 +8,113 @@ import jwt from 'jsonwebtoken';
 import { pool } from './db.js';
 
 const app = express();
-const port = Number(process.env.PORT || 3000);
-if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
-  throw new Error('JWT_SECRET musi mieć co najmniej 32 znaki.');
-}
+const PORT = Number(process.env.PORT || 3000);
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error('JWT_SECRET musi mieć co najmniej 32 znaki.');
 app.use(helmet());
-app.use(cors({ origin: (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map(x => x.trim()), credentials: false }));
+app.use(cors({ origin: (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map(v => v.trim()) }));
 app.use(express.json({ limit: '32kb' }));
-app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }));
-app.use('/api/link', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false }));
+app.use('/api/auth', rateLimit({ windowMs: 15 * 60_000, limit: 20 }));
+app.use('/api', rateLimit({ windowMs: 60_000, limit: 120 }));
 
-const signToken = user => jwt.sign({ sub: String(user.id), email: user.email }, process.env.JWT_SECRET, { expiresIn: '7d' });
-function auth(req, res, next) {
-  const value = req.headers.authorization || '';
-  const token = value.startsWith('Bearer ') ? value.slice(7) : '';
-  try { req.user = jwt.verify(token, process.env.JWT_SECRET); next(); }
-  catch { res.status(401).json({ error: 'Sesja wygasła. Zaloguj się ponownie.' }); }
+const asyncRoute = fn => (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next);
+const publicUser = u => ({ id:u.id, email:u.email, minecraftUsername:u.minecraft_username, mcoins:u.mcoins, level:u.level, experience:u.experience, health:u.health, hunger:u.hunger, energy:u.energy, x:u.position_x, y:u.position_y });
+function auth(req,res,next) {
+  const token=(req.headers.authorization||'').replace(/^Bearer\s+/,'');
+  try { req.user=jwt.verify(token,process.env.JWT_SECRET); next(); }
+  catch { res.status(401).json({error:'Sesja wygasła. Zaloguj się ponownie.'}); }
 }
-const publicUser = row => ({ id: row.id, email: row.email, minecraftUsername: row.minecraft_username, mcoins: row.mcoins, level: row.level, experience: row.experience, health: row.health, hunger: row.hunger, energy: row.energy });
+const getUser = async id => { const [r]=await pool.execute('SELECT * FROM users WHERE id=?',[id]); return r[0]; };
+app.get('/api/health', asyncRoute(async(_req,res)=>{ await pool.query('SELECT 1'); res.json({ok:true,service:'minestars-api'}); }));
 
-app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'minestars-api' }));
-
-app.post('/api/auth/register', async (req, res, next) => {
+app.post('/api/auth/register', asyncRoute(async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase(), password=String(req.body.password||'');
+  if(!/^\S+@\S+\.\S+$/.test(email)||email.length>190) return res.status(400).json({error:'Podaj poprawny adres e-mail.'});
+  if(password.length<8||password.length>72) return res.status(400).json({error:'Hasło musi mieć od 8 do 72 znaków.'});
+  const hash=await bcrypt.hash(password,12);
   try {
-    const email = String(req.body.email || '').trim().toLowerCase();
-    const password = String(req.body.password || '');
-    if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 190) return res.status(400).json({ error: 'Podaj poprawny adres e-mail.' });
-    if (password.length < 8 || password.length > 72) return res.status(400).json({ error: 'Hasło musi mieć od 8 do 72 znaków.' });
-    const hash = await bcrypt.hash(password, 12);
-    const [result] = await pool.execute('INSERT INTO users (email, password_hash) VALUES (?, ?)', [email, hash]);
-    const [rows] = await pool.execute('SELECT * FROM users WHERE id = ?', [result.insertId]);
-    res.status(201).json({ token: signToken(rows[0]), user: publicUser(rows[0]) });
-  } catch (e) { if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Konto z tym adresem e-mail już istnieje.' }); next(e); }
-});
+    const [r]=await pool.execute('INSERT INTO users(email,password_hash) VALUES(?,?)',[email,hash]);
+    const user=await getUser(r.insertId);
+    res.status(201).json({token:jwt.sign({sub:String(user.id)},process.env.JWT_SECRET,{expiresIn:'7d'}),user:publicUser(user)});
+  } catch(e) { if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'Konto z tym e-mailem już istnieje.'}); throw e; }
+}));
+app.post('/api/auth/login', asyncRoute(async(req,res)=>{
+  const email=String(req.body.email||'').trim().toLowerCase(), password=String(req.body.password||'');
+  const [rows]=await pool.execute('SELECT * FROM users WHERE email=?',[email]);
+  if(!rows[0]||!(await bcrypt.compare(password,rows[0].password_hash))) return res.status(401).json({error:'Nieprawidłowy e-mail lub hasło.'});
+  res.json({token:jwt.sign({sub:String(rows[0].id)},process.env.JWT_SECRET,{expiresIn:'7d'}),user:publicUser(rows[0])});
+}));
+app.get('/api/me',auth,asyncRoute(async(req,res)=>{const u=await getUser(req.user.sub); if(!u)return res.status(404).json({error:'Konto nie istnieje.'});res.json({user:publicUser(u)});}));
 
-app.post('/api/auth/login', async (req, res, next) => {
-  try {
-    const email = String(req.body.email || '').trim().toLowerCase();
-    const password = String(req.body.password || '');
-    const [rows] = await pool.execute('SELECT * FROM users WHERE email = ?', [email]);
-    if (!rows.length || !(await bcrypt.compare(password, rows[0].password_hash))) return res.status(401).json({ error: 'Nieprawidłowy e-mail lub hasło.' });
-    res.json({ token: signToken(rows[0]), user: publicUser(rows[0]) });
-  } catch (e) { next(e); }
-});
+app.post('/api/link/minecraft',auth,asyncRoute(async(req,res)=>{
+  const code=String(req.body.code||'').trim().toUpperCase();
+  if(!/^[A-Z0-9]{4,32}$/.test(code))return res.status(400).json({error:'Nieprawidłowy kod.'});
+  const c=await pool.getConnection();
+  try{
+    await c.beginTransaction();
+    const [rows]=await c.execute('SELECT username,created_at FROM zajmij WHERE code=? FOR UPDATE',[code]);
+    if(!rows[0]){await c.rollback();return res.status(404).json({error:'Kod nie istnieje lub został wykorzystany.'});}
+    if(Date.now()-new Date(rows[0].created_at).getTime()>15*60_000){await c.execute('DELETE FROM zajmij WHERE code=?',[code]);await c.commit();return res.status(410).json({error:'Kod wygasł. Wygeneruj nowy na serwerze.'});}
+    const nick=rows[0].username;
+    const [taken]=await c.execute('SELECT id FROM users WHERE minecraft_username=? AND id<>? FOR UPDATE',[nick,req.user.sub]);
+    if(taken[0]){await c.rollback();return res.status(409).json({error:'Ten nick jest przypisany do innego konta.'});}
+    await c.execute('UPDATE users SET minecraft_username=? WHERE id=?',[nick,req.user.sub]);
+    await c.execute('DELETE FROM zajmij WHERE code=?',[code]);
+    await c.commit();res.json({success:true,minecraftUsername:nick});
+  }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
 
-app.get('/api/me', auth, async (req, res, next) => {
-  try {
-    const [rows] = await pool.execute('SELECT * FROM users WHERE id = ?', [req.user.sub]);
-    if (!rows.length) return res.status(404).json({ error: 'Nie znaleziono konta.' });
-    res.json({ user: publicUser(rows[0]) });
-  } catch (e) { next(e); }
-});
+app.get('/api/game/overview',auth,asyncRoute(async(req,res)=>{
+  const u=await getUser(req.user.sub);if(!u)return res.status(404).json({error:'Konto nie istnieje.'});
+  const [inventory]=await pool.execute('SELECT item_key AS itemKey,item_name AS itemName,rarity,quantity FROM inventory WHERE user_id=? AND quantity>0 ORDER BY id',[u.id]);
+  const [quests]=await pool.execute(`SELECT q.quest_key AS id,q.title,q.description,q.reward,
+    COALESCE(p.progress,0) AS progress,q.target,
+    COALESCE(p.claimed,0) AS claimed
+    FROM quests q LEFT JOIN user_quests p ON p.quest_id=q.id AND p.user_id=? WHERE q.active=1 ORDER BY q.sort_order,q.id`,[u.id]);
+  const [products]=await pool.execute('SELECT id,product_key AS productKey,name,description,price,rarity,item_key AS itemKey FROM shop_products WHERE active=1 ORDER BY sort_order,id');
+  res.json({user:publicUser(u),inventory,quests:quests.map(q=>({...q,total:q.target,done:q.progress>=q.target,claimed:Boolean(q.claimed)})),products});
+}));
 
-// Atomowe wykorzystanie kodu: blokada rekordu, kontrola wieku i przypisanie nicku w jednej transakcji.
-app.post('/api/link/minecraft', auth, async (req, res, next) => {
-  const code = String(req.body.code || '').trim().toUpperCase();
-  if (!/^[A-Z0-9]{4,32}$/.test(code)) return res.status(400).json({ error: 'Wpisz poprawny kod z serwera.' });
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [codes] = await conn.execute('SELECT username, code, created_at FROM zajmij WHERE code = ? FOR UPDATE', [code]);
-    if (!codes.length) { await conn.rollback(); return res.status(404).json({ error: 'Kod nie istnieje, został wykorzystany lub wygasł.' }); }
-    const record = codes[0];
-    const [age] = await conn.execute('SELECT (created_at >= (NOW() - INTERVAL 15 MINUTE)) AS valid FROM zajmij WHERE code = ?', [code]);
-    if (!age[0]?.valid) {
-      await conn.execute('DELETE FROM zajmij WHERE code = ?', [code]);
-      await conn.commit();
-      return res.status(410).json({ error: 'Kod wygasł. Wygeneruj nowy na serwerze.' });
-    }
-    const [already] = await conn.execute('SELECT id FROM users WHERE minecraft_username = ? AND id <> ? FOR UPDATE', [record.username, req.user.sub]);
-    if (already.length) { await conn.rollback(); return res.status(409).json({ error: 'Ten nick Minecraft jest już przypisany do innego konta.' }); }
-    await conn.execute('UPDATE users SET minecraft_username = ? WHERE id = ?', [record.username, req.user.sub]);
-    await conn.execute('DELETE FROM zajmij WHERE code = ?', [code]);
-    await conn.commit();
-    res.json({ success: true, minecraftUsername: record.username, message: `Połączono konto Minecraft: ${record.username}` });
-  } catch (e) { await conn.rollback(); if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Ten nick jest już przypisany.' }); next(e); }
-  finally { conn.release(); }
-});
+app.put('/api/game/position',auth,asyncRoute(async(req,res)=>{
+  const x=Math.max(0,Math.min(9999,Math.floor(Number(req.body.x)))), y=Math.max(0,Math.min(9999,Math.floor(Number(req.body.y))));
+  if(!Number.isFinite(x)||!Number.isFinite(y))return res.status(400).json({error:'Nieprawidłowa pozycja.'});
+  await pool.execute('UPDATE users SET position_x=?,position_y=? WHERE id=?',[x,y,req.user.sub]);res.json({success:true,x,y});
+}));
 
-app.get('/api/game/overview', auth, async (req, res, next) => {
-  try {
-    const [users] = await pool.execute('SELECT * FROM users WHERE id = ?', [req.user.sub]);
-    if (!users.length) return res.status(404).json({ error: 'Nie znaleziono konta.' });
-    const [items] = await pool.execute('SELECT item_key AS itemKey, item_name AS itemName, rarity, quantity FROM inventory WHERE user_id = ? ORDER BY id DESC LIMIT 20', [req.user.sub]);
-    res.json({ user: publicUser(users[0]), inventory: items,
-      quests: [
-        { id: 'daily-login', title: 'Powrót do MineStars', description: 'Odwiedź swoją postać', reward: 15, progress: 1, total: 1, done: true },
-        { id: 'link-account', title: 'Połącz konto Minecraft', description: 'Przypisz swój nick do profilu', reward: 50, progress: users[0].minecraft_username ? 1 : 0, total: 1, done: Boolean(users[0].minecraft_username) },
-        { id: 'first-battle', title: 'Pierwszy pojedynek', description: 'Weź udział w walce PvP', reward: 25, progress: 0, total: 1, done: false }
-      ]
-    });
-  } catch (e) { next(e); }
-});
+app.post('/api/quests/:key/claim',auth,asyncRoute(async(req,res)=>{
+  const c=await pool.getConnection();
+  try{
+    await c.beginTransaction();
+    const [q]=await c.execute('SELECT * FROM quests WHERE quest_key=? AND active=1',[req.params.key]);
+    if(!q[0]){await c.rollback();return res.status(404).json({error:'Nie znaleziono zadania.'});}
+    const [p]=await c.execute('SELECT * FROM user_quests WHERE user_id=? AND quest_id=? FOR UPDATE',[req.user.sub,q[0].id]);
+    const progress=p[0]?.progress||0;
+    if(progress<q[0].target){await c.rollback();return res.status(400).json({error:'Zadanie nie jest jeszcze ukończone.'});}
+    if(p[0]?.claimed){await c.rollback();return res.status(409).json({error:'Nagroda została już odebrana.'});}
+    await c.execute('INSERT INTO user_quests(user_id,quest_id,progress,claimed) VALUES(?,?,?,1) ON DUPLICATE KEY UPDATE claimed=1',[req.user.sub,q[0].id,progress]);
+    await c.execute('UPDATE users SET mcoins=mcoins+? WHERE id=?',[q[0].reward,req.user.sub]);
+    await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,q[0].reward,'Nagroda: '+q[0].title]);
+    await c.commit();res.json({success:true,reward:q[0].reward});
+  }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
 
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ error: 'Wystąpił błąd serwera.' });
-});
+app.post('/api/shop/:id/buy',auth,asyncRoute(async(req,res)=>{
+  const id=Number(req.params.id);if(!Number.isInteger(id)||id<1)return res.status(400).json({error:'Nieprawidłowy produkt.'});
+  const c=await pool.getConnection();
+  try{
+    await c.beginTransaction();
+    const [u]=await c.execute('SELECT mcoins FROM users WHERE id=? FOR UPDATE',[req.user.sub]);
+    const [p]=await c.execute('SELECT * FROM shop_products WHERE id=? AND active=1 FOR UPDATE',[id]);
+    if(!p[0]){await c.rollback();return res.status(404).json({error:'Produkt nie jest dostępny.'});}
+    if(u[0].mcoins<p[0].price){await c.rollback();return res.status(400).json({error:'Masz za mało MCOIN.'});}
+    await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[p[0].price,req.user.sub]);
+    await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,1) ON DUPLICATE KEY UPDATE quantity=quantity+1',[req.user.sub,p[0].item_key,p[0].name,p[0].rarity]);
+    await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-p[0].price,'Zakup: '+p[0].name]);
+    await c.commit();res.json({success:true,message:'Zakupiono '+p[0].name});
+  }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
 
-app.listen(port, () => console.log(`MineStars API działa na porcie ${port}`));
+app.get('/api/wallet/history',auth,asyncRoute(async(req,res)=>{
+  const [rows]=await pool.execute('SELECT amount,reason,created_at AS createdAt FROM coin_transactions WHERE user_id=? ORDER BY id DESC LIMIT 30',[req.user.sub]);res.json({transactions:rows});
+}));
+app.use((err,_req,res,_next)=>{console.error(err);res.status(500).json({error:'Wystąpił błąd serwera.'});});
+app.listen(PORT,()=>console.log('MineStars API działa na porcie '+PORT));
