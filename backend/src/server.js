@@ -34,6 +34,7 @@ app.post('/api/auth/register', asyncRoute(async(req,res)=>{
   try {
     const [r]=await pool.execute('INSERT INTO users(email,password_hash) VALUES(?,?)',[email,hash]);
     const user=await getUser(r.insertId);
+    await pool.execute("INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?, 'block-dirt','Ziemia','common',24),(?, 'block-stone','Kamień','common',16),(?, 'block-wood','Drewno','uncommon',12)", [user.id, user.id, user.id]);
     res.status(201).json({token:jwt.sign({sub:String(user.id)},process.env.JWT_SECRET,{expiresIn:'7d'}),user:publicUser(user)});
   } catch(e) { if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'Konto z tym e-mailem już istnieje.'}); throw e; }
 }));
