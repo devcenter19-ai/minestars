@@ -34,6 +34,7 @@ app.post('/api/auth/register', asyncRoute(async(req,res)=>{
   try {
     const [r]=await pool.execute('INSERT INTO users(email,password_hash) VALUES(?,?)',[email,hash]);
     const user=await getUser(r.insertId);
+    await pool.execute(\`INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?, 'block-dirt','Ziemia','common',24),(?, 'block-stone','Kamień','common',16),(?, 'block-wood','Drewno','uncommon',12)\`,[user.id,user.id,user.id]);
     res.status(201).json({token:jwt.sign({sub:String(user.id)},process.env.JWT_SECRET,{expiresIn:'7d'}),user:publicUser(user)});
   } catch(e) { if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'Konto z tym e-mailem już istnieje.'}); throw e; }
 }));
@@ -118,6 +119,39 @@ app.post('/api/shop/:id/buy',auth,asyncRoute(async(req,res)=>{
   }catch(e){await c.rollback();throw e;}finally{c.release();}
 }));
 
+app.get('/api/game/world',auth,asyncRoute(async(req,res)=>{
+  const [rows]=await pool.execute('SELECT x,y,block_key AS blockKey FROM world_blocks WHERE user_id=?',[req.user.sub]);
+  res.json({blocks:rows});
+}));
+app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
+  const x=Math.floor(Number(req.body.x)),y=Math.floor(Number(req.body.y)),itemKey=String(req.body.itemKey||'');
+  if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>127||y>127||!/^block-[a-z]+$/.test(itemKey))return res.status(400).json({error:'Nieprawidłowe miejsce lub przedmiot.'});
+  const c=await pool.getConnection();
+  try{
+    await c.beginTransaction();
+    const [items]=await c.execute('SELECT id,quantity FROM inventory WHERE user_id=? AND item_key=? FOR UPDATE',[req.user.sub,itemKey]);
+    if(!items[0]||items[0].quantity<1){await c.rollback();return res.status(400).json({error:'Nie masz tego bloku w ekwipunku.'});}
+    try{await c.execute('INSERT INTO world_blocks(user_id,x,y,block_key) VALUES(?,?,?,?)',[req.user.sub,x,y,itemKey]);}
+    catch(e){if(e.code==='ER_DUP_ENTRY'){await c.rollback();return res.status(409).json({error:'To pole jest już zajęte.'});}throw e;}
+    await c.execute('UPDATE inventory SET quantity=quantity-1 WHERE id=?',[items[0].id]);
+    await c.commit();res.json({success:true});
+  }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
+app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
+  const x=Math.floor(Number(req.body.x)),y=Math.floor(Number(req.body.y));
+  if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>127||y>127)return res.status(400).json({error:'Nieprawidłowe pole.'});
+  const c=await pool.getConnection();
+  try{
+    await c.beginTransaction();
+    const [rows]=await c.execute('SELECT block_key FROM world_blocks WHERE user_id=? AND x=? AND y=? FOR UPDATE',[req.user.sub,x,y]);
+    if(!rows[0]){await c.rollback();return res.status(404).json({error:'Na tym polu nie ma bloku.'});}
+    const key=rows[0].block_key;
+    const names={'block-dirt':'Ziemia','block-stone':'Kamień','block-wood':'Drewno','block-leaves':'Liście'};
+    await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
+    await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,1) ON DUPLICATE KEY UPDATE quantity=quantity+1',[req.user.sub,key,names[key]||'Blok','common']);
+    await c.commit();res.json({success:true,itemKey:key});
+  }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
 app.get('/api/wallet/history',auth,asyncRoute(async(req,res)=>{
   const [rows]=await pool.execute('SELECT amount,reason,created_at AS createdAt FROM coin_transactions WHERE user_id=? ORDER BY id DESC LIMIT 30',[req.user.sub]);res.json({transactions:rows});
 }));
