@@ -23,6 +23,8 @@ function auth(req,res,next) {
   try { req.user=jwt.verify(token,process.env.JWT_SECRET); next(); }
   catch { res.status(401).json({error:'Sesja wygasła. Zaloguj się ponownie.'}); }
 }
+const terrainHash=(x,y)=>{const n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n);};
+const naturalBlock=(x,y)=>{const n=terrainHash(x,y);return n>.91?'block-wood':n>.85?'block-stone':null;};
 const getUser = async id => { const [r]=await pool.execute('SELECT * FROM users WHERE id=?',[id]); return r[0]; };
 app.get('/api/health', asyncRoute(async(_req,res)=>{ await pool.query('SELECT 1'); res.json({ok:true,service:'minestars-api'}); }));
 
@@ -121,7 +123,8 @@ app.post('/api/shop/:id/buy',auth,asyncRoute(async(req,res)=>{
 
 app.get('/api/game/world',auth,asyncRoute(async(req,res)=>{
   const [rows]=await pool.execute('SELECT x,y,block_key AS blockKey FROM world_blocks WHERE user_id=?',[req.user.sub]);
-  res.json({blocks:rows});
+  const [removed]=await pool.execute('SELECT x,y FROM world_removed WHERE user_id=?',[req.user.sub]);
+  res.json({blocks:rows,removed});
 }));
 app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
   const x=Math.floor(Number(req.body.x)),y=Math.floor(Number(req.body.y)),itemKey=String(req.body.itemKey||'');
@@ -129,6 +132,8 @@ app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
   const c=await pool.getConnection();
   try{
     await c.beginTransaction();
+    const [removed]=await c.execute('SELECT x FROM world_removed WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
+    if(!removed[0]&&naturalBlock(x,y)){await c.rollback();return res.status(409).json({error:'To pole jest zajęte przez element terenu.'});}
     const [items]=await c.execute('SELECT id,quantity FROM inventory WHERE user_id=? AND item_key=? FOR UPDATE',[req.user.sub,itemKey]);
     if(!items[0]||items[0].quantity<1){await c.rollback();return res.status(400).json({error:'Nie masz tego bloku w ekwipunku.'});}
     try{await c.execute('INSERT INTO world_blocks(user_id,x,y,block_key) VALUES(?,?,?,?)',[req.user.sub,x,y,itemKey]);}
@@ -144,10 +149,14 @@ app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
   try{
     await c.beginTransaction();
     const [rows]=await c.execute('SELECT block_key FROM world_blocks WHERE user_id=? AND x=? AND y=? FOR UPDATE',[req.user.sub,x,y]);
-    if(!rows[0]){await c.rollback();return res.status(404).json({error:'Na tym polu nie ma bloku.'});}
-    const key=rows[0].block_key;
+    let key=rows[0]?.block_key;
+    if(rows[0]) await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
+    else {
+      key=naturalBlock(x,y);
+      if(!key){await c.rollback();return res.status(404).json({error:'Na tym polu nie ma obiektu do zniszczenia.'});}
+      await c.execute('INSERT IGNORE INTO world_removed(user_id,x,y) VALUES(?,?,?)',[req.user.sub,x,y]);
+    }
     const names={'block-dirt':'Ziemia','block-stone':'Kamień','block-wood':'Drewno','block-leaves':'Liście'};
-    await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
     await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,1) ON DUPLICATE KEY UPDATE quantity=quantity+1',[req.user.sub,key,names[key]||'Blok','common']);
     await c.commit();res.json({success:true,itemKey:key});
   }catch(e){await c.rollback();throw e;}finally{c.release();}
