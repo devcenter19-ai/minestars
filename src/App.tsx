@@ -43,9 +43,9 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  const pointer=useRef<{point:{x:number;y:number};timer:number|null;mined:boolean}|null>(null);
  const onWorldDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(bagOpen)return;const p=cellAt(e.clientX,e.clientY);if(!p)return;pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},360),mined:false};setTarget(p);e.currentTarget.setPointerCapture(e.pointerId)};
  const onWorldUp=(e:React.PointerEvent<HTMLCanvasElement>)=>{const p=pointer.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(!p.mined)doPlace(p.point);pointer.current=null};
- const actionTimer=useRef<number|null>(null),actionDidMine=useRef(false);
- const actionDown=()=>{actionDidMine.current=false;actionTimer.current=window.setTimeout(()=>{actionDidMine.current=true;const p={x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)};doMine(p)},360)};
- const actionUp=()=>{if(actionTimer.current)window.clearTimeout(actionTimer.current);if(!actionDidMine.current)doPlace({x:Math.round(pos.current.x+direction.x),y:Math.round(pos.current.y+direction.y)})};
+ const actionTimer=useRef<number|null>(null),actionDidMine=useRef(false),actionReleased=useRef(true);
+ const actionDown=()=>{actionDidMine.current=false;actionReleased.current=false;actionTimer.current=window.setTimeout(()=>{actionDidMine.current=true;const p={x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)};doMine(p)},360)};
+ const actionUp=()=>{if(actionReleased.current)return;actionReleased.current=true;if(actionTimer.current)window.clearTimeout(actionTimer.current);if(!actionDidMine.current)doPlace({x:Math.round(pos.current.x+direction.x),y:Math.round(pos.current.y+direction.y)})};
  const joystickStart=(e:React.PointerEvent<HTMLDivElement>)=>{e.currentTarget.setPointerCapture(e.pointerId);joystickMove(e)};
  const joystickMove=(e:React.PointerEvent<HTMLDivElement>)=>{const r=e.currentTarget.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,len=Math.max(1,Math.hypot(dx,dy)),mag=Math.min(1,len/(r.width*.34));joy.current={x:dx/len*mag,y:dy/len*mag};setJoyVisual(joy.current)};
  const joystickEnd=()=>{joy.current={x:0,y:0};setJoyVisual({x:0,y:0})};
