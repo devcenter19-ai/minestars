@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { pool } from './db.js';
+import { ITEMS, DROPS, TIERS, TOOL_NEED, QUESTS, matchRecipe, resourceAt } from '../../src/shared/game.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -80,9 +81,15 @@ const worldReady = (async () => {
     user_id BIGINT NOT NULL, x INT NOT NULL, y INT NOT NULL,
     UNIQUE KEY uniq_world_removed (user_id,x,y), INDEX idx_removed_user (user_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS npc_quests_done (user_id BIGINT NOT NULL, quest_key VARCHAR(32) NOT NULL, PRIMARY KEY(user_id,quest_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS user_recipes (user_id BIGINT NOT NULL, recipe_key VARCHAR(32) NOT NULL, PRIMARY KEY(user_id,recipe_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 })();
 app.use('/api/game', (req,res,next)=>{ worldReady.then(()=>next()).catch(next); });
 
+
+const grant=(c,uid,key,qty)=>{const [n,r]=ITEMS[key]||[key,'common'];return c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE quantity=quantity+?',[uid,key,n,r,qty,qty]);};
+const addXp=(c,uid,xp)=>c.execute('UPDATE users SET experience=experience+?, level=1+FLOOR(experience/100) WHERE id=?',[xp,uid]);
+const lastMine=new Map();
 app.get('/api/game/world',auth,asyncRoute(async(req,res)=>{
   const [blocks]=await pool.execute('SELECT x,y,block_key AS blockKey FROM world_blocks WHERE user_id=?',[req.user.sub]);
   const [removed]=await pool.execute('SELECT x,y FROM world_removed WHERE user_id=?',[req.user.sub]);
@@ -91,16 +98,32 @@ app.get('/api/game/world',auth,asyncRoute(async(req,res)=>{
 app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
   const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y));
   if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>9999||Math.abs(y)>9999) return res.status(400).json({error:'Nieprawidłowe pole.'});
+  const now=Date.now(); if(now-(lastMine.get(req.user.sub)||0)<180) return res.status(429).json({error:'Zwolnij!'}); lastMine.set(req.user.sub,now);
   const c=await pool.getConnection();
   try {
     await c.beginTransaction();
+    const [pos]=await c.execute('SELECT position_x,position_y FROM users WHERE id=?',[req.user.sub]);
+    if(!pos[0]||Math.abs(x-pos[0].position_x)+Math.abs(y-pos[0].position_y)>8){await c.rollback();return res.status(400).json({error:'Za daleko.'});}
     const [existing]=await c.execute('SELECT block_key FROM world_blocks WHERE user_id=? AND x=? AND y=? FOR UPDATE',[req.user.sub,x,y]);
-    const rewardKey=existing[0]?.block_key||'block-dirt';
-    if(existing[0]) await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
-    else await c.execute('INSERT INTO world_removed(user_id,x,y) VALUES(?,?,?) ON DUPLICATE KEY UPDATE x=VALUES(x)',[req.user.sub,x,y]);
-    const rewardName=rewardKey==='block-stone'?'Kamień':rewardKey==='block-wood'?'Deski dębowe':'Ziemia';
-    await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,\'common\',1) ON DUPLICATE KEY UPDATE quantity=quantity+1',[req.user.sub,rewardKey,rewardName]);
-    await c.commit(); res.json({success:true,x,y,blockKey:rewardKey});
+    let key,qty=1,name;
+    if(existing[0]){ key=existing[0].block_key; await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]); }
+    else {
+      const [rem]=await c.execute('SELECT 1 FROM world_removed WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]);
+      const r=rem[0]?null:resourceAt(x,y);
+      if(!r){await c.rollback();return res.status(400).json({error:'Nie ma tu czego zbierać.'});}
+      const need=TOOL_NEED[r];
+      if(need){
+        const ok=TIERS.slice(TIERS.indexOf(need));
+        const [t]=await c.execute('SELECT 1 FROM inventory WHERE user_id=? AND quantity>0 AND item_key IN ('+ok.map(()=>'?').join(',')+') LIMIT 1',[req.user.sub,...ok]);
+        if(!t[0]){await c.rollback();return res.status(400).json({error:'Potrzebujesz: '+ITEMS[need][0]+' (lub lepszego).'});}
+      }
+      [key,qty]=DROPS[r];
+      await c.execute('INSERT INTO world_removed(user_id,x,y) VALUES(?,?,?) ON DUPLICATE KEY UPDATE x=VALUES(x)',[req.user.sub,x,y]);
+      if(r==='tree'&&Math.random()<.2) await grant(c,req.user.sub,'apple',1);
+      await addXp(c,req.user.sub,r==='diamond_ore'?15:r==='gold_ore'?8:r==='iron_ore'?5:2);
+    }
+    await grant(c,req.user.sub,key,qty);
+    await c.commit(); res.json({success:true,x,y,blockKey:key,name:(ITEMS[key]||[key])[0],qty});
   } catch(e){await c.rollback();throw e;} finally{c.release();}
 }));
 app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
@@ -119,6 +142,54 @@ app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
   } catch(e){await c.rollback();throw e;} finally{c.release();}
 }));
 
+app.get('/api/game/progress',auth,asyncRoute(async(req,res)=>{
+  const [d]=await pool.execute('SELECT quest_key FROM npc_quests_done WHERE user_id=?',[req.user.sub]);
+  const [r]=await pool.execute('SELECT recipe_key FROM user_recipes WHERE user_id=?',[req.user.sub]);
+  res.json({done:d.map(v=>v.quest_key),recipes:r.map(v=>v.recipe_key)});
+}));
+app.post('/api/game/craft',auth,asyncRoute(async(req,res)=>{
+  const ing={};
+  for(const [k,v] of Object.entries(req.body.ingredients||{})){const n=Math.floor(Number(v));if(n>0&&n<=64&&k.length<64)ing[k]=n;}
+  const rec=matchRecipe(ing);
+  if(!rec) return res.status(400).json({error:'Nic z tego nie wyszło… spróbuj innej kombinacji.'});
+  const c=await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    for(const [k,n] of Object.entries(rec.in)){
+      const [i]=await c.execute('SELECT quantity FROM inventory WHERE user_id=? AND item_key=? FOR UPDATE',[req.user.sub,k]);
+      if(!i[0]||i[0].quantity<n){await c.rollback();return res.status(400).json({error:'Brakuje składników.'});}
+      await c.execute('UPDATE inventory SET quantity=quantity-? WHERE user_id=? AND item_key=?',[n,req.user.sub,k]);
+    }
+    await grant(c,req.user.sub,rec.out[0],rec.out[1]);
+    const [ins]=await c.execute('INSERT IGNORE INTO user_recipes(user_id,recipe_key) VALUES(?,?)',[req.user.sub,rec.key]);
+    const discovered=ins.affectedRows>0;
+    await addXp(c,req.user.sub,discovered?25:3);
+    await c.commit(); res.json({success:true,recipe:rec.key,name:ITEMS[rec.out[0]][0],discovered});
+  } catch(e){await c.rollback();throw e;} finally{c.release();}
+}));
+app.post('/api/game/quest/turnin',auth,asyncRoute(async(req,res)=>{
+  const q=QUESTS.find(v=>v.key===req.body.key);
+  if(!q) return res.status(404).json({error:'Nie ma takiego zadania.'});
+  const c=await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    const [d]=await c.execute('SELECT quest_key FROM npc_quests_done WHERE user_id=? FOR UPDATE',[req.user.sub]);
+    const done=d.map(v=>v.quest_key);
+    if(done.includes(q.key)){await c.rollback();return res.status(409).json({error:'To zadanie jest już ukończone.'});}
+    if(q.after&&!done.includes(q.after)){await c.rollback();return res.status(400).json({error:'Najpierw ukończ poprzednie zadanie.'});}
+    for(const [k,n] of Object.entries(q.need)){
+      const [i]=await c.execute('SELECT quantity FROM inventory WHERE user_id=? AND item_key=? FOR UPDATE',[req.user.sub,k]);
+      if(!i[0]||i[0].quantity<n){await c.rollback();return res.status(400).json({error:'Brakuje przedmiotów.'});}
+    }
+    for(const [k,n] of Object.entries(q.need)) await c.execute('UPDATE inventory SET quantity=quantity-? WHERE user_id=? AND item_key=?',[n,req.user.sub,k]);
+    await c.execute('INSERT INTO npc_quests_done(user_id,quest_key) VALUES(?,?)',[req.user.sub,q.key]);
+    await c.execute('UPDATE users SET mcoins=mcoins+? WHERE id=?',[q.reward.mcoins,req.user.sub]);
+    await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,q.reward.mcoins,'Zadanie: '+q.title]);
+    await addXp(c,req.user.sub,q.reward.xp);
+    for(const r of q.reward.recipes) await c.execute('INSERT IGNORE INTO user_recipes(user_id,recipe_key) VALUES(?,?)',[req.user.sub,r]);
+    await c.commit(); res.json({success:true,reward:q.reward});
+  } catch(e){await c.rollback();throw e;} finally{c.release();}
+}));
 app.get('/api/game/overview',auth,asyncRoute(async(req,res)=>{
   const u=await getUser(req.user.sub);if(!u)return res.status(404).json({error:'Konto nie istnieje.'});
   const [visitQuest]=await pool.execute('SELECT id FROM quests WHERE quest_key=?',['daily-visit']);

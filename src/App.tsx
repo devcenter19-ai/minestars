@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { NPCS, QUESTS, RECIPES, ITEMS, SIZE, tileAt, resourceAt, hash, matchRecipe } from './shared/game.js';
 import { SkinViewer, IdleAnimation } from 'skinview3d';
-import { Activity, Apple, Backpack, Check, ChevronRight, Coins, Compass, Crown, Gem, Heart, Home, LockKeyhole, LogOut, Mail, Map, Package, Pickaxe, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, Maximize2, Minimize2, ArrowUp } from 'lucide-react';
+import { Activity, Apple, Backpack, Check, ChevronRight, Coins, Compass, Crown, Gem, Heart, Home, LockKeyhole, LogOut, Mail, Map, Package, Pickaxe, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, Maximize2, Minimize2, ArrowUp, ArrowRight, HardHat, Shirt, Sword, Footprints } from 'lucide-react';
 
 type User={id:number;email:string;minecraftUsername:string|null;mcoins:number;level:number;experience:number;health:number;hunger:number;energy:number;x:number;y:number};
 type Item={itemKey:string;itemName:string;rarity:string;quantity:number};
@@ -68,38 +69,75 @@ function TextureIcon({itemKey,itemName,size=32}:{itemKey:string;itemName?:string
 
 type WorldBlock={x:number;y:number;blockKey:string};
 const BLOCKS=[{key:'block-dirt',name:'Ziemia',texture:'dirt'},{key:'block-stone',name:'Kamień',texture:'stone'},{key:'block-wood',name:'Deski dębowe',texture:'oak_planks'}];
+function InvAvatar({nick}:{nick:string|null}){
+ const [failed,setFailed]=useState(false);
+ return <div className="inv-avatar">{nick&&!failed?<img src={'https://minotar.net/armor/body/'+encodeURIComponent(nick)+'/160.png'} alt={nick} onError={()=>setFailed(true)} draggable={false}/>:<UserRound size={34}/>}</div>;
+}
+const PantsIcon=()=><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M6 3h12l1 18h-5l-2-10-2 10H5z"/><path d="M6 7h12"/></svg>;
+function Inventory({nick,inventory,hotbar,selected,onSelect,onAssign,recipes,onCraft,onClose}:{nick:string|null;inventory:Item[];hotbar:(string|null)[];selected:number;onSelect:(i:number)=>void;onAssign:(key:string,slot:number)=>void;recipes:string[];onCraft:(ing:Record<string,number>)=>Promise<string>;onClose:()=>void}){
+ const [picked,setPicked]=useState<string|null>(null),[grid,setGrid]=useState<({k:string;n:number}|null)[]>([null,null,null,null]),[note,setNote]=useState('');
+ const count=(key:string|null)=>key?inventory.find(i=>i.itemKey===key)?.quantity||0:0;
+ const nm=(k:string)=>ITEMS[k]?.[0]||inventory.find(i=>i.itemKey===k)?.itemName||k;
+ const slots=Math.max(27,Math.ceil(inventory.length/9)*9);
+ const ing:Record<string,number>={};grid.forEach(g=>{if(g)ing[g.k]=(ing[g.k]||0)+g.n});
+ const match=matchRecipe(ing),known=!!match&&recipes.includes(match.key),has=Object.keys(ing).length>0;
+ const putCraft=(i:number)=>{const g=grid[i],n=[...grid];if(!picked){if(g){n[i]=null;setGrid(n)}return}if(g&&g.k!==picked)return;if(grid.reduce((a,x)=>a+(x&&x.k===picked?x.n:0),0)>=count(picked))return;n[i]={k:picked,n:(g?.n||0)+1};setGrid(n)};
+ const doCraft=async()=>{if(!has)return;setNote(await onCraft(ing));setGrid([null,null,null,null])};
+ const Eq=({icon,label}:{icon:React.ReactNode;label:string})=><div className="inv-slot" title={label}>{icon}</div>;
+ return <div className="mmo-modal-bg" onClick={onClose}><div className="inv" onClick={e=>e.stopPropagation()}>
+  <div className="inv-head"><div><small>POSTAĆ / PRZEDMIOTY</small><h2>Ekwipunek</h2></div><button onClick={onClose} aria-label="Zamknij">×</button></div>
+  <div className="inv-top">
+   <div className="inv-equip">
+    <div className="inv-col"><Eq icon={<HardHat/>} label="Hełm"/><Eq icon={<Shirt/>} label="Napierśnik"/><Eq icon={<PantsIcon/>} label="Spodnie"/></div>
+    <InvAvatar nick={nick}/>
+    <div className="inv-col"><Eq icon={<Sword/>} label="Broń"/><Eq icon={<Shield/>} label="Druga ręka"/><Eq icon={<Footprints/>} label="Buty"/></div>
+   </div>
+   <div className="inv-craft"><h3>Crafting</h3><div className="inv-craft-row"><div className="inv-craft-grid">{grid.map((g,i)=><button key={i} className="inv-slot" onClick={()=>putCraft(i)}>{g&&<TextureIcon itemKey={g.k} itemName={nm(g.k)} size={26}/>}{g&&<span className="qty">{g.n}</span>}</button>)}</div><ArrowRight className="inv-arrow"/><button className={'inv-slot result '+(has?'ready':'')} onClick={doCraft} title="Wytwórz">{has&&(known&&match?<TextureIcon itemKey={match.out[0]} itemName={nm(match.out[0])} size={28}/>:<b className="qmark">?</b>)}{known&&match&&<span className="qty">{match.out[1]}</span>}</button></div></div>
+  </div>
+  <div className="inv-grid">{Array.from({length:slots},(_,i)=>{const it=inventory[i];return it?<button key={i} className={'inv-slot has '+it.rarity+(picked===it.itemKey?' chosen':'')} title={it.itemName} onClick={()=>setPicked(picked===it.itemKey?null:it.itemKey)}><TextureIcon itemKey={it.itemKey} itemName={it.itemName} size={30}/><span className="qty">{it.quantity}</span></button>:<div key={i} className="inv-slot"/>})}</div>
+  <div className="inv-grid inv-hotbar">{hotbar.map((key,i)=><button key={i} className={'inv-slot '+(selected===i?'chosen':'')} title={key?nm(key):'Pusty slot'} onClick={()=>{if(picked){onAssign(picked,i);setPicked(null)}else onSelect(i)}}>{key&&<TextureIcon itemKey={key} itemName={nm(key)} size={30}/>}{key&&<span className="qty">{count(key)}</span>}<small className="num">{i+1}</small></button>)}</div>
+  {note&&<div className="inv-note">{note}</div>}
+  <div className="inv-recipes"><b>Receptury {recipes.length}/{RECIPES.length}</b>{recipes.length?RECIPES.filter(r=>recipes.includes(r.key)).map(r=><span key={r.key}>{nm(r.out[0])} ← {Object.entries(r.in).map(([k,v])=>v+'× '+nm(k)).join(' + ')}</span>):<span>Brak. Eksperymentuj w craftingu lub pogadaj z mieszkańcami.</span>}</div>
+  <div className="inv-foot"><span>Kliknij przedmiot, potem slot paska lub craftingu. Kliknij pole wyniku, by wytworzyć.</span><button className="inv-close" onClick={onClose}>ZAMKNIJ</button></div>
+ </div></div>;
+}
+function NpcDialog({npc,inventory,done,onTurn,onClose}:{npc:typeof NPCS[number];inventory:Item[];done:string[];onTurn:(k:string)=>Promise<string>;onClose:()=>void}){
+ const [note,setNote]=useState('');
+ const have=(k:string)=>inventory.find(i=>i.itemKey===k)?.quantity||0;
+ const list=QUESTS.filter(q=>q.npc===npc.id&&(!q.after||done.includes(q.after)));
+ return <div className="mmo-modal-bg" onClick={onClose}><div className="inv npc" onClick={e=>e.stopPropagation()}>
+  <div className="inv-head"><div><small>MIESZKANIEC</small><h2>{npc.name}</h2></div><button onClick={onClose}>×</button></div>
+  <p className="npc-say">„{npc.say}”</p>
+  {list.map(q=>{const d=done.includes(q.key),ok=Object.entries(q.need).every(([k,n])=>have(k)>=n);return <div className={'npc-q'+(d?' done':'')} key={q.key}><b>{q.title}</b><p>{q.text}</p><ul>{Object.entries(q.need).map(([k,n])=><li key={k} className={have(k)>=n?'ok':''}>{ITEMS[k]?.[0]||k}: {Math.min(have(k),n)}/{n}</li>)}</ul><div className="npc-rew">+{q.reward.xp} XP · {q.reward.mcoins} MCOIN{q.reward.recipes.length?' · nowa receptura':''}</div>{d?<span className="npc-done">✔ Ukończone</span>:<button className="inv-close" disabled={!ok} onClick={async()=>setNote(await onTurn(q.key))}>ODDAJ</button>}</div>})}
+  {!list.length&&<p>Nie mam teraz dla Ciebie zadań. Pogadaj z innymi mieszkańcami!</p>}
+  {note&&<div className="inv-note">{note}</div>}
+ </div></div>;
+}
 function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;inventory:Item[];onMove:(x:number,y:number)=>void;onRefresh:()=>void}){
  const canvas=useRef<HTMLCanvasElement>(null),pos=useRef({x:user.x,y:user.y}),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>({}),direction=useRef({x:0,y:1});
  const [coords,setCoords]=useState({x:user.x,y:user.y}),[blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]);
- const [selected,setSelected]=useState(0),[bagOpen,setBagOpen]=useState(false),[inventoryFilter,setInventoryFilter]=useState<'all'|'blocks'|'items'>('all');
+ const [selected,setSelected]=useState(0),[bagOpen,setBagOpen]=useState(false);
  const [target,setTarget]=useState<{x:number;y:number}|null>(null),[hint,setHint]=useState(''),[joyVisual,setJoyVisual]=useState({x:0,y:0}),[fullscreen,setFullscreen]=useState(false);
  const [hotbar,setHotbar]=useState<(string|null)[]>(()=>{try{return JSON.parse(localStorage.getItem('ms_hotbar')||'null')||['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}catch{return ['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}});
  const lastSave=useRef(0),lastHud=useRef(0),pointer=useRef<{point:{x:number;y:number};timer:number|null;mined:boolean}|null>(null);
  useEffect(()=>{pos.current={x:user.x,y:user.y};setCoords({x:user.x,y:user.y})},[user.x,user.y]);
  useEffect(()=>{api<{blocks:WorldBlock[];removed:{x:number;y:number}[]}>('/game/world',token).then(d=>{setBlocks(d.blocks);setRemoved(d.removed)}).catch(()=>{})},[token]);
  useEffect(()=>{localStorage.setItem('ms_hotbar',JSON.stringify(hotbar))},[hotbar]);
+ const [done,setDone]=useState<string[]>([]),[recipes,setRecipes]=useState<string[]>([]),[npc,setNpc]=useState<typeof NPCS[number]|null>(null);
+ useEffect(()=>{api<{done:string[];recipes:string[]}>('/game/progress',token).then(d=>{setDone(d.done);setRecipes(d.recipes)}).catch(()=>{})},[token]);
+ const craft=async(ing:Record<string,number>)=>{try{const r=await api<any>('/game/craft',token,{method:'POST',body:JSON.stringify({ingredients:ing})});if(r.discovered)setRecipes(v=>[...v,r.recipe]);onRefresh();return r.discovered?'Odkryto recepturę: '+r.name+'! (+25 XP)':'Wytworzono: '+r.name}catch(e){return (e as Error).message}};
+ const turnIn=async(key:string)=>{try{const r=await api<any>('/game/quest/turnin',token,{method:'POST',body:JSON.stringify({key})});setDone(v=>[...v,key]);setRecipes(v=>[...new Set([...v,...r.reward.recipes])]);onRefresh();return 'Zadanie ukończone! +'+r.reward.xp+' XP, +'+r.reward.mcoins+' MCOIN'+(r.reward.recipes.length?' i nowa receptura!':'')}catch(e){return (e as Error).message}};
  const count=(key:string|null)=>key?inventory.find(i=>i.itemKey===key)?.quantity||0:0;
  const name=(key:string|null)=>inventory.find(i=>i.itemKey===key)?.itemName||BLOCKS.find(b=>b.key===key)?.name||'Pusty slot';
  const selectedKey=hotbar[selected];
- const isBlock=(item:Item)=>item.itemKey.startsWith('block-')||['dirt','stone','cobblestone','sand','gravel','wood','oak_planks'].some(k=>item.itemKey.toLowerCase().includes(k));
- const visibleInventory=inventory.filter(item=>inventoryFilter==='all'||(inventoryFilter==='blocks'?isBlock(item):!isBlock(item)));
- const hash=(x:number,y:number)=>{const n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n)};
- const tileAt=(x:number,y:number)=>{
-  const riverX=24+Math.round(Math.sin(y*.12)*3);
-  if(Math.abs(x-riverX)<2)return 'water';
-  if(Math.abs(x-riverX)===2)return 'bank';
-  if(x>9&&x<15&&y>9&&y<13)return 'village';
-  if((x>7&&x<17&&y>7&&y<15)||Math.abs(y-19)<1&&x>10&&x<33)return 'path';
-  if(hash(x,y)>.965)return 'flower';
-  return 'grass';
- };
- const treeAt=(x:number,y:number)=>hash(x+311,y-97)>.91&&tileAt(x,y)==='grass'&&!removed.some(b=>b.x===x&&b.y===y);
- const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||treeAt(x,y)||(x>=9&&x<=14&&y>=9&&y<=12);};
+ const remSet=useMemo(()=>new Set(removed.map(b=>b.x+','+b.y)),[removed]);
+ const resAt=(x:number,y:number)=>remSet.has(x+','+y)?null:resourceAt(x,y);
+ const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||t==='house'||!!resAt(x,y)||NPCS.some(n=>n.x===x&&n.y===y)};
  const cellAt=(clientX:number,clientY:number)=>{const c=canvas.current;if(!c)return null;const r=c.getBoundingClientRect(),sx=(clientX-r.left)*c.width/r.width,sy=(clientY-r.top)*c.height/r.height,camX=pos.current.x*32-c.width/2,camY=pos.current.y*32-c.height/2;return{x:Math.floor((sx+camX)/32),y:Math.floor((sy+camY)/32)}};
- const doMine=async(p:{x:number;y:number})=>{try{await api('/game/world/mine',token,{method:'POST',body:JSON.stringify(p)});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('Zebrano surowiec')}catch(e){setHint((e as Error).message)}};
+ const doMine=async(p:{x:number;y:number})=>{try{const r=await api<{name:string;qty:number}>('/game/world/mine',token,{method:'POST',body:JSON.stringify(p)});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('+'+r.qty+' '+r.name)}catch(e){setHint((e as Error).message)}};
  const doPlace=async(p:{x:number;y:number})=>{if(!selectedKey){setHint('Wybierz blok na pasku podręcznym');return}if(blocked(p.x,p.y)){setHint('Nie można budować na tym polu');return}if(!count(selectedKey)){setHint('Nie masz już tego bloku');return}if(blocks.some(b=>b.x===p.x&&b.y===p.y)){setHint('To miejsce jest zajęte');return}try{await api('/game/world/place',token,{method:'POST',body:JSON.stringify({...p,itemKey:selectedKey})});setBlocks(v=>[...v,{...p,blockKey:selectedKey}]);onRefresh();setHint('Postawiono: '+name(selectedKey))}catch(e){setHint((e as Error).message)}};
  const onWorldDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(bagOpen)return;const p=cellAt(e.clientX,e.clientY);if(!p)return;pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},420),mined:false};setTarget(p);e.currentTarget.setPointerCapture(e.pointerId)};
- const onWorldUp=()=>{const p=pointer.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(!p.mined)doPlace(p.point);pointer.current=null};
+ const onWorldUp=()=>{const p=pointer.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(!p.mined){const n=NPCS.find(n=>n.x===p.point.x&&n.y===p.point.y);if(n){Math.abs(n.x-pos.current.x)+Math.abs(n.y-pos.current.y)>5?setHint('Podejdź bliżej: '+n.name):setNpc(n)}else doPlace(p.point)}pointer.current=null};
  const joystickMove=(e:React.PointerEvent<HTMLDivElement>)=>{const r=e.currentTarget.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),len=Math.max(1,Math.hypot(dx,dy)),mag=Math.min(1,len/(r.width*.34));joy.current={x:dx/len*mag,y:dy/len*mag};setJoyVisual(joy.current)};
  const joystickStart=(e:React.PointerEvent<HTMLDivElement>)=>{e.currentTarget.setPointerCapture(e.pointerId);joystickMove(e)};
  const joystickEnd=()=>{joy.current={x:0,y:0};setJoyVisual({x:0,y:0})};
@@ -112,22 +150,26 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
    const dt=Math.min((time-last)/16.67,2);last=time;
    const k=keys.current,j=joy.current;let dx=j.x+(k.d||k.arrowright?1:0)-(k.a||k.arrowleft?1:0),dy=j.y+(k.s||k.arrowdown?1:0)-(k.w||k.arrowup?1:0),len=Math.hypot(dx,dy);
    if(len>1){dx/=len;dy/=len}
-   if(len>.08){const nx=pos.current.x+dx*.075*dt,ny=pos.current.y+dy*.075*dt;if(!blocked(Math.round(nx),Math.round(pos.current.y)))pos.current.x=Math.max(2,Math.min(126,nx));if(!blocked(Math.round(pos.current.x),Math.round(ny)))pos.current.y=Math.max(2,Math.min(126,ny));direction.current=Math.abs(dx)>Math.abs(dy)?{x:Math.sign(dx),y:0}:{x:0,y:Math.sign(dy)}}
+   if(len>.08){const nx=pos.current.x+dx*.075*dt,ny=pos.current.y+dy*.075*dt;if(!blocked(Math.round(nx),Math.round(pos.current.y)))pos.current.x=Math.max(2,Math.min(SIZE-3,nx));if(!blocked(Math.round(pos.current.x),Math.round(ny)))pos.current.y=Math.max(2,Math.min(SIZE-3,ny));direction.current=Math.abs(dx)>Math.abs(dy)?{x:Math.sign(dx),y:0}:{x:0,y:Math.sign(dy)}}
    const px=pos.current.x,py=pos.current.y,camX=px*32-c.width/2,camY=py*32-c.height/2,minX=Math.floor(camX/32)-1,minY=Math.floor(camY/32)-1;
    ctx.clearRect(0,0,c.width,c.height);ctx.imageSmoothingEnabled=false;
    for(let gy=0;gy<Math.ceil(c.height/32)+2;gy++)for(let gx=0;gx<Math.ceil(c.width/32)+2;gx++){
     const wx=minX+gx,wy=minY+gy,sx=gx*32-(camX%32),sy=gy*32-(camY%32),tile=tileAt(wx,wy),v=hash(wx,wy);
     if(tile==='water'){ctx.fillStyle=v>.5?'#397f91':'#347587';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#78bdba88';ctx.fillRect(sx+5+(v*13),sy+8,9,2);ctx.fillRect(sx+18,sy+23,7,2)}
     else if(tile==='bank'){ctx.fillStyle='#b9a36e';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#d2bd85';ctx.fillRect(sx+4,sy+5,4,3)}
+    else if(tile==='sand'){ctx.fillStyle=v>.5?'#dcc98a':'#d4c07f';ctx.fillRect(sx,sy,33,33);if(v>.8){ctx.fillStyle='#c4ae6c';ctx.fillRect(sx+9,sy+12,4,3)}}
+    else if(tile==='cave'){ctx.fillStyle=v>.5?'#4a4a4e':'#434347';ctx.fillRect(sx,sy,33,33)}
     else if(tile==='path'){ctx.fillStyle=v>.5?'#b99b68':'#ad8e5e';ctx.fillRect(sx,sy,33,33);if(v>.55){ctx.fillStyle='#d0b47c';ctx.fillRect(sx+8,sy+10,3,3);ctx.fillRect(sx+22,sy+24,4,3)}}
     else {ctx.fillStyle=v>.5?'#719b58':'#6d9554';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#8eb66a';ctx.fillRect(sx+((v*19)|0),sy+((v*23)|0),3,2);if(tile==='flower'){ctx.fillStyle=v>.5?'#f0d47a':'#e9a6b0';ctx.fillRect(sx+13,sy+11,5,5);ctx.fillStyle='#e7d8a0';ctx.fillRect(sx+14,sy+12,3,3)}}
-    if(treeAt(wx,wy)){ctx.fillStyle='#503d2c';ctx.fillRect(sx+13,sy+15,8,15);ctx.fillStyle='#315b3b';ctx.fillRect(sx+4,sy+3,24,20);ctx.fillStyle='#477c48';ctx.fillRect(sx+7,sy,18,18);ctx.fillStyle='#6b9b52';ctx.fillRect(sx+10,sy+4,7,5);ctx.fillStyle='#253f30';ctx.fillRect(sx+4,sy+18,5,4)}
+    const rs=resAt(wx,wy);if(rs&&rs!=='tree'){ctx.fillStyle='#85858a';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#64646a';ctx.fillRect(sx+3,sy+4,10,8);ctx.fillRect(sx+18,sy+17,10,9);const oc:Record<string,string>={coal_ore:'#1d1d1f',iron_ore:'#d8a883',gold_ore:'#f3d34a',diamond_ore:'#4de3e0'}[rs];if(oc){ctx.fillStyle=oc;ctx.fillRect(sx+6,sy+16,7,7);ctx.fillRect(sx+20,sy+6,7,7);ctx.fillRect(sx+14,sy+23,6,6)}}
+    if(rs==='tree'){ctx.fillStyle='#503d2c';ctx.fillRect(sx+13,sy+15,8,15);ctx.fillStyle='#315b3b';ctx.fillRect(sx+4,sy+3,24,20);ctx.fillStyle='#477c48';ctx.fillRect(sx+7,sy,18,18);ctx.fillStyle='#6b9b52';ctx.fillRect(sx+10,sy+4,7,5);ctx.fillStyle='#253f30';ctx.fillRect(sx+4,sy+18,5,4)}
     if(tile==='village'){ctx.fillStyle='#a88b58';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#d0b37a';ctx.fillRect(sx+4,sy+5,25,24)}
    }
    blocks.forEach(b=>{const sx=b.x*32-camX,sy=b.y*32-camY;if(sx<-40||sy<-40||sx>c.width+40||sy>c.height+40)return;ctx.fillStyle=b.blockKey==='block-stone'?'#929b9b':b.blockKey==='block-wood'?'#986c43':'#9a7048';ctx.fillRect(sx+2,sy+2,28,28);ctx.strokeStyle='#403b30';ctx.strokeRect(sx+2,sy+2,28,28);ctx.fillStyle='#ffffff22';ctx.fillRect(sx+4,sy+4,24,3)});
    // Small village buildings are drawn above the ground, with roofs and doors.
    const drawHouse=(x:number,y:number,w:number,h:number,roof:string)=>{const sx=x*32-camX,sy=y*32-camY;if(sx>c.width||sy>c.height||sx+w*32<0||sy+h*32<0)return;ctx.fillStyle='#d7c49a';ctx.fillRect(sx+4,sy+12,w*32-8,h*32-10);ctx.fillStyle=roof;ctx.fillRect(sx,sy,w*32,18);ctx.fillStyle='#6a4934';ctx.fillRect(sx+w*16-7,sy+h*32-17,14,19);ctx.fillStyle='#9ac5ca';ctx.fillRect(sx+12,sy+25,9,9);ctx.fillRect(sx+w*32-23,sy+25,9,9)};
    drawHouse(10,8,4,4,'#a94f3f');drawHouse(20,25,3,3,'#80604a');
+   NPCS.forEach(n=>{const sx=n.x*32-camX,sy=n.y*32-camY;if(sx<-40||sy<-40||sx>c.width+40||sy>c.height+40)return;ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(sx+16,sy+29,10,5,0,0,7);ctx.fill();ctx.fillStyle='#6b4a2e';ctx.fillRect(sx+9,sy+1,14,11);ctx.fillStyle='#e0b48a';ctx.fillRect(sx+11,sy+5,10,9);ctx.fillStyle=n.color;ctx.fillRect(sx+8,sy+14,16,14);ctx.fillStyle='#fff';ctx.font='bold 9px sans-serif';ctx.textAlign='center';ctx.shadowColor='#000';ctx.shadowBlur=3;ctx.fillText(n.name,sx+16,sy-4);ctx.fillStyle='#ffd84a';ctx.fillText('!',sx+16,sy-14);ctx.shadowBlur=0});
    if(target){const sx=target.x*32-camX,sy=target.y*32-camY;ctx.strokeStyle='#f6e5a0';ctx.lineWidth=2;ctx.strokeRect(sx+2,sy+2,28,28)}
    const cx=c.width/2,cy=c.height/2,walking=len>.08,step=walking?Math.sin(time*.018)*3:0;
    // Pixel-art adventurer viewed from above: hair, face, tunic, arms and moving boots.
@@ -144,13 +186,14 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
    raf=requestAnimationFrame(frame);
   };
   raf=requestAnimationFrame(frame);return()=>cancelAnimationFrame(raf);
- },[blocks,removed,target,user.minecraftUsername,onMove]);
+ },[blocks,removed,remSet,target,user.minecraftUsername,onMove]);
  return <section className="mmo-shell rpg2d-shell">
   <div className="mmo-topline"><div><span className="mmo-zone-dot"/> ZIELONE DOLINY <small>• WIOSKA WĘDROWCÓW</small></div><div className="mmo-coords">X: {coords.x}　Y: {coords.y}</div></div>
   <div className="mmo-scene rpg2d-scene"><div className="mc-hud"><div className="mc-hud-player"><b>{user.minecraftUsername||'Wędrowiec'}</b><span>♥ {user.health}%</span><i><em style={{width:Math.max(0,Math.min(100,user.health))+'%'}}/></i></div><div className="mc-hud-bars"><span>♥ {user.health}</span><span>🍗 {user.hunger}</span><span>⚡ {user.energy}</span><span>★ {user.experience} XP</span></div></div><button className="fullscreen-toggle" onClick={toggleFullscreen} title="Pełny ekran">{fullscreen?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button><canvas ref={canvas} width={960} height={540} className="mmo-canvas rpg2d-canvas" onPointerDown={onWorldDown} onPointerUp={onWorldUp} onPointerCancel={onWorldUp}/><div className="scene-vignette"/><div className="joystick-area" onPointerDown={joystickStart} onPointerMove={e=>{if(e.buttons)joystickMove(e)}} onPointerUp={joystickEnd} onPointerCancel={joystickEnd}><div className="joy-ring"><div className="joy-knob" style={{transform:`translate(${joyVisual.x*27}px,${joyVisual.y*27}px)`}}/></div></div><div className="scene-help">WSAD / JOYSTICK • PRZYTRZYMAJ, ABY ZBIERAĆ</div><button className="bag-open" onClick={()=>setBagOpen(true)}><Backpack size={17}/> EKWIPUNEK</button><button className="action-button" onPointerDown={e=>{e.preventDefault();const p={x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)};pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},420),mined:false}}} onPointerUp={e=>{e.preventDefault();onWorldUp()}} onPointerLeave={onWorldUp}><Pickaxe size={22}/><small>AKCJA</small></button></div>
   <div className="mmo-hotbar-wrap"><div className="hotbar-caption"><span><Package size={13}/> PASEK PODRĘCZNY</span><span>WYBIERZ SLOT 1–9</span></div><div className="mmo-hotbar">{hotbar.map((key,i)=><button key={i} className={'hot-slot '+(selected===i?'chosen':'')} onClick={()=>setSelected(i)}><small>{i+1}</small><b className="hot-slot-texture">{key?<TextureIcon itemKey={key} itemName={name(key)} size={30}/>:<span className="empty-slot-plus">+</span>}</b><span>{key?count(key):''}</span></button>)}</div><div className="selected-item">{selectedKey?name(selectedKey):'Pusty slot'} <span>{selectedKey?'ILOŚĆ: '+count(selectedKey):'Otwórz ekwipunek, aby przypisać przedmiot'}</span></div></div>
   {hint&&<div className="game-hint" onAnimationEnd={()=>setHint('')}>{hint}</div>}
-  {bagOpen&&<div className="mmo-modal-bg" onClick={()=>setBagOpen(false)}><div className="mmo-inventory" onClick={e=>e.stopPropagation()}><div className="mmo-modal-head"><div><small>POSTAĆ / PRZEDMIOTY</small><h2>Ekwipunek</h2></div><button onClick={()=>setBagOpen(false)}>×</button></div><div className="inventory-tabs"><button className={inventoryFilter==='all'?'active':''} onClick={()=>setInventoryFilter('all')}>WSZYSTKIE</button><button className={inventoryFilter==='blocks'?'active':''} onClick={()=>setInventoryFilter('blocks')}>BLOKI</button><button className={inventoryFilter==='items'?'active':''} onClick={()=>setInventoryFilter('items')}>PRZEDMIOTY</button></div><div className="mc-inventory-layout"><div className="mc-equipment"><div className="mc-avatar-preview"><div className="mc-avatar-head"/><div className="mc-avatar-body"/><div className="mc-avatar-legs"/></div><div className="mc-equip-slots"><span>🪖<small>Hełm</small></span><span>🛡️<small>Napierśnik</small></span><span>👖<small>Spodnie</small></span><span>👢<small>Buty</small></span></div></div><div className="inventory-grid">{visibleInventory.map(item=><button key={item.itemKey} className="inventory-item" onClick={()=>{const next=[...hotbar];next[selected]=item.itemKey;setHotbar(next);setBagOpen(false);setHint('Przypisano '+item.itemName+' do slotu '+(selected+1))}}><TextureIcon itemKey={item.itemKey} itemName={item.itemName} size={38}/><strong>{item.itemName}</strong><small>x{item.quantity}</small><em>PRZYPISZ DO SLOTU {selected+1}</em></button>)}{!visibleInventory.length&&<p className="empty">Brak przedmiotów w tej kategorii.</p>}</div></div><div className="inventory-bottom"><span>Wybierz przedmiot, aby przypisać go do zaznaczonego slotu.</span><button className="inventory-close" onClick={()=>setBagOpen(false)}>ZAMKNIJ</button></div></div></div>}
+  {bagOpen&&<Inventory nick={user.minecraftUsername} inventory={inventory} hotbar={hotbar} selected={selected} onSelect={setSelected} onAssign={(key,slot)=>{const next=[...hotbar];next[slot]=key;setHotbar(next);setSelected(slot);setHint('Przypisano do slotu '+(slot+1))}} recipes={recipes} onCraft={craft} onClose={()=>setBagOpen(false)}/>}
+  {npc&&<NpcDialog npc={npc} inventory={inventory} done={done} onTurn={turnIn} onClose={()=>setNpc(null)}/>}
  </section>;
 }
 function App(){

@@ -100,3 +100,41 @@
 .rpg2d-shell:fullscreen .rpg2d-scene{flex:1;min-height:0}
 .rpg2d-shell:fullscreen .rpg2d-canvas{width:100%;height:100%;aspect-ratio:auto;object-fit:contain}
 @media(max-width:650px){.rpg2d-canvas{min-height:300px;aspect-ratio:4/3}.rpg2d-scene .scene-help{font-size:7px;max-width:145px;text-align:right}.rpg2d-shell .joystick-area{width:96px;height:96px;left:12px;bottom:12px}.rpg2d-shell .joy-ring{width:64px;height:64px}}
+
+/* ===== Nowy ekwipunek (układ jak w Minecraft) ===== */
+.inv{--s:34px;width:min(520px,100%);max-height:92vh;overflow:auto;padding:16px;background:#c7b999;border:3px solid #7a5f36;border-radius:3px;box-shadow:0 0 0 2px #17140f,0 20px 70px #000b;color:#2b2217}
+.inv-head{display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:12px;border-bottom:1px solid #8f7c5b}
+.inv-head small{font:700 8px Manrope;letter-spacing:1.5px;color:#675334}
+.inv-head h2{font:700 24px Manrope;margin:7px 0 0;color:#2a2116;text-shadow:1px 1px #e6d9bb}
+.inv-head>button{width:34px;height:34px;border:1px solid #9c8050;border-radius:2px;background:#4b3b26;color:#f2dfb6;font-size:22px;line-height:1}
+.inv-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:16px 0}
+.inv-equip{display:flex;gap:6px;align-items:stretch}
+.inv-col{display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+.inv-avatar{width:calc(var(--s)*2.3);height:calc(var(--s)*3 + 12px);display:grid;place-items:center;overflow:hidden;background:#2c2a24;border:2px solid #8a6a3a;color:#8a7a55}
+.inv-avatar img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.inv-slot{position:relative;width:var(--s);height:var(--s);display:grid;place-items:center;padding:0;background:#2c2a24;border:2px solid #8a6a3a;border-radius:2px;color:#c9b27c;box-shadow:inset 2px 2px #0006,inset -2px -2px #ffffff10}
+.inv-slot>svg{width:62%;height:62%;stroke-width:1.6}
+button.inv-slot:hover{border-color:#e0c47e;background:#3a372d}
+.inv-slot.chosen{border-color:#ffe08a;box-shadow:0 0 0 2px #ffe08a99}
+.inv-slot.rare{border-color:#6c7fc4}.inv-slot.epic{border-color:#a56cc9}.inv-slot.legendary{border-color:#e0b24a}
+.inv-slot .qty{position:absolute;right:3px;bottom:1px;font:700 10px Manrope;color:#fff;text-shadow:1px 1px #000}
+.inv-slot .num{position:absolute;left:3px;top:1px;font:700 8px Manrope;color:#c9b27c}
+.inv-craft h3{margin:0 0 8px;text-align:center;font:800 22px Manrope;color:#9c8a62;text-shadow:1px 1px #e6d9bb}
+.inv-craft-row{display:flex;align-items:center;gap:8px}
+.inv-craft-grid{display:grid;grid-template-columns:repeat(2,var(--s));gap:3px}
+.inv-arrow{width:20px;height:20px;color:#8a7a55;flex:none}
+.inv-grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
+.inv-grid .inv-slot{width:auto;height:auto;aspect-ratio:1}
+.inv-hotbar{margin-top:10px}
+.inv-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding-top:12px;border-top:1px solid #8f7c5b;font-size:10px;color:#54452f}
+.inv-close{flex:none;padding:10px 14px;border:1px solid #9c8050;border-radius:2px;background:#4b3b26;color:#efdfb9;font:700 9px Manrope;letter-spacing:1px}
+@media(min-width:520px){.inv{--s:44px}}
+@media(max-width:380px){.inv{padding:12px;--s:30px}.inv-craft h3{font-size:18px}.inv-foot{flex-direction:column;align-items:flex-start}}
+
+.inv-slot.result{border-color:#b08a3e}.inv-slot.result.ready{border-color:#ffe08a}.qmark{font:800 20px Manrope;color:#ffe08a}
+.inv-note{margin-top:10px;padding:8px 10px;background:#3b2f1d;border:1px solid #9c8050;color:#ffe9b3;font-size:11px}
+.inv-recipes{display:grid;gap:3px;margin-top:10px;font-size:10px;color:#3d3123}.inv-recipes b{font:800 9px Manrope;letter-spacing:1px;color:#675334}
+.npc{width:min(440px,100%)}.npc-say{font-style:italic;font-size:12px;color:#4a3b27;margin:12px 0}
+.npc-q{padding:10px;margin-bottom:8px;background:#d7caa9;border:1px solid #8f7c5b}.npc-q.done{opacity:.55}
+.npc-q b{font:800 13px Manrope}.npc-q p{font-size:11px;margin:5px 0}.npc-q ul{margin:4px 0;padding-left:16px;font-size:11px}.npc-q li.ok{color:#2f6b24;font-weight:700}
+.npc-rew{font-size:10px;color:#6b4c14;margin:6px 0}.npc-done{font-size:10px;color:#2f6b24}.inv-close:disabled{opacity:.4}
