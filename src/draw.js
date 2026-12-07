@@ -1,4 +1,4 @@
-import { NPCS, STRUCTS, tileAt, resourceAt, hash, isRiver, biome, isMine, CHESTS, MOB_TYPES } from './shared/game.js';
+import { NPCS, STRUCTS, tileAt, resourceAt, hash, isRiver, biome, isMine, CHESTS, MOB_TYPES, isInterior, interiorAt, interiorNpcSpot, interiorOrigin, INT_W, INT_H, MINE_OFFSET, MINE_W, MINE_H } from './shared/game.js';
 // Styl: top-down pixel art (jak w Minecraft Legends / Stardew): plamy trawy, pomarańczowe ścieżki,
 // fioletowa rzeka z liliami, stragany z kolorową markizą, postacie chibi z obrysem.
 const T = 32; // kafel 32px, piksel tekstury = 2px
@@ -77,7 +77,7 @@ const scratch = (w, h) => { if (!SC || SC.a.width < w || SC.a.height < h) { cons
 
 export function drawScene(ctx, c, o) {
   TX = TX || build(); const X = TX;
-  const { time, remSet, blocks, target, walking, dir, name, marks, px, py, skin, mobs, chests, players, effects, swingAt, hurtAt } = o;
+  const { time, remSet, blocks, target, walking, dir, name, marks, px, py, skin, mobs, chests, players, effects, swingAt, hurtAt, light } = o;
   const cx0 = Math.round((px + .5) * T - c.width / 2), cy0 = Math.round((py + .5) * T - c.height / 2);
   let g = ctx; // aktualny kontekst (główny albo bufor obrysu)
   const R = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), w, h); };
@@ -297,6 +297,21 @@ export function drawScene(ctx, c, o) {
     outlined(x, y, 56, 44, () => {
       if (flip) g.scale(-1, 1);
       const leg = Math.round(Math.sin(time * .01 + k.ph) * 1.5);
+      if (true) {
+        const leg2 = Math.round(Math.sin(time * .01 + k.ph) * 2);
+        const body = { pig: ['#f0a0a8', '#f8c0c4', '#d68088'], sheep: ['#e8e8e8', '#ffffff', '#c0c0c0'], cow: ['#4a3426', '#6a4a36', '#2e1f16'] }[k.k] || ['#4a3426', '#6a4a36', '#2e1f16'];
+        for (const [lx, d] of [[-11, 1], [-3, -1], [3, 1], [11, -1]]) R(lx - 2, -8, 5, 8 - (d > 0 ? Math.max(0, leg2) : Math.max(0, -leg2)), body[2]);
+        R(-14, -22, 28, 15, body[0]); R(-14, -22, 28, 3, body[1]); R(-14, -10, 28, 3, body[2]);
+        if (k.k === 'cow') { R(-10, -20, 8, 7, '#ece4d4'); R(2, -16, 7, 6, '#ece4d4'); }
+        if (k.k === 'sheep') { R(-14, -24, 28, 4, '#fff'); R(-16, -20, 3, 9, '#f4f4f4'); }
+        const hc = k.k === 'pig' ? '#f4a8b0' : k.k === 'sheep' ? '#d9b79a' : '#5a3c2a';
+        R(10, -30, 16, 15, hc); R(10, -30, 16, 3, shade(hc, 1.15));
+        R(12, -25, 3, 3, '#111'); R(20, -25, 3, 3, '#111');
+        if (k.k === 'pig') { R(21, -22, 7, 6, '#e07880'); R(23, -20, 2, 2, '#7a3a40'); R(26, -20, 2, 2, '#7a3a40'); }
+        if (k.k === 'cow') { R(22, -22, 6, 6, '#e8c0b8'); R(8, -34, 3, 6, '#e0d8c0'); R(24, -34, 3, 6, '#e0d8c0'); }
+        if (k.k === 'sheep') { R(10, -32, 16, 4, '#fff'); }
+        return;
+      }
       if (k.k === 'pig') {
         R(-13, -17, 24, 13, '#e8a0a0'); R(-13, -17, 24, 3, '#f4bcbc'); R(-13, -7, 24, 3, '#c98080'); R(8, -20, 12, 12, '#eaa8a8'); R(8, -20, 12, 3, '#f4bcbc'); R(16, -15, 6, 6, '#d97878'); R(18, -13, 2, 2, '#8a3a3a');
         R(10, -17, 2, 2, '#222'); R(-15, -15, 3, 3, '#d98a8a'); for (const lx of [-11, -4, 4, 9]) R(lx, -6 + (lx % 2 ? leg : -leg), 4, 6, '#c98080');
@@ -330,41 +345,35 @@ export function drawScene(ctx, c, o) {
     R(x - 17, y + 1, Math.max(0, Math.min(34, 34 * pct)), 3, col);
   };
   const mobSprite = (m, swing) => {
-    const col = (MOB_TYPES[m.type] || {}).color || '#888';
-    if (m.type === 'zombie') {
-      R(-9, -10, 8, 10, '#2b3a2b'); R(1, -10, 8, 10, '#263426');
-      R(-10, -25, 20, 16, '#3d5f3d'); R(-10, -25, 20, 3, '#4f7a4f'); R(-10, -13, 20, 2, '#263f26');
-      R(-17, -24 + swing, 7, 14, '#4f7a3a'); R(10, -24 - swing, 7, 14, '#4f7a3a');
-      R(-13, -34, 26, 10, '#4f7a3a'); R(-13, -34, 26, 2, '#6b9a4a');
-      R(-10, -50, 20, 18, '#5f9045'); R(-10, -50, 20, 4, '#3f6a2e');
-      R(-7, -44, 5, 4, '#d8f0a0'); R(2, -44, 5, 4, '#d8f0a0'); R(-6, -43, 3, 2, '#1a2a1a'); R(3, -43, 3, 2, '#1a2a1a');
-      R(-4, -36, 8, 2, '#2a3a2a');
-    } else if (m.type === 'skeleton') {
-      R(-8, -12, 6, 12, '#d8d4c4'); R(2, -12, 6, 12, '#d8d4c4');
-      for (let i = 0; i < 3; i++) R(-7, -28 + i * 5, 14, 3, '#e8e4d4');
-      R(0, -30, 3, 16, '#b8b4a4');
-      R(-15, -26 + swing, 5, 14, '#d8d4c4'); R(10, -26 - swing, 5, 14, '#d8d4c4');
-      R(-10, -50, 20, 18, '#e8e4d4'); R(-10, -50, 20, 2, '#fff');
-      R(-7, -45, 5, 5, '#1a1a1a'); R(2, -45, 5, 5, '#1a1a1a'); R(-5, -36, 10, 3, '#b8b4a4');
-      R(-12, -54, 24, 5, '#c8c4b4');
-    } else if (m.type === 'spider') {
-      for (const [lx, ly, d] of [[-20, -20, 1], [-18, -12, -1], [14, -22, -1], [16, -14, 1], [-21, -6, -1], [17, -6, 1], [-15, -2, 1], [11, -2, -1]]) {
-        R(lx, ly, 9, 3, '#1a1a1f'); R(lx + (d > 0 ? 0 : 6), ly + 2, 3, 8, '#1a1a1f');
-      }
-      R(-17, -26, 34, 20, '#25252c'); R(-15, -28, 30, 8, '#33333c');
-      R(-10, -40, 20, 15, '#1d1d23'); R(-8, -36, 5, 5, '#e04040'); R(3, -36, 5, 5, '#e04040'); R(-6, -35, 2, 2, '#ffb0b0'); R(4, -35, 2, 2, '#ffb0b0');
-      R(-12, -30, 4, 4, '#3a3a44'); R(8, -30, 4, 4, '#3a3a44');
-    } else if (m.type === 'slime') {
-      const sq = 4 + Math.round(Math.abs(Math.sin(time * .006 + m.x)) * 4);
-      R(-17, -30 + sq, 34, 30 - sq, '#3f9a35'); R(-17, -30 + sq, 34, 4, '#66c254'); R(-13, -26 + sq, 26, 4, '#8ce06a');
-      R(-9, -22 + sq, 6, 6, '#1a3a16'); R(3, -22 + sq, 6, 6, '#1a3a16'); R(-7, -20 + sq, 3, 3, '#d8ffb0'); R(5, -20 + sq, 3, 3, '#d8ffb0'); R(-4, -13 + sq, 8, 3, '#1a3a16');
-    } else {
-      // creeper
-      R(-8, -12, 7, 12, '#2f7a2a'); R(1, -12, 7, 12, '#2f7a2a');
-      R(-11, -32, 22, 22, '#4caf50'); R(-11, -32, 22, 3, '#6bd06b'); R(-9, -14, 18, 3, '#2f7a2a');
-      R(-10, -50, 20, 18, '#4caf50'); R(-10, -50, 20, 3, '#6bd06b');
-      R(-7, -45, 5, 5, '#111'); R(2, -45, 5, 5, '#111'); R(-3, -39, 6, 7, '#111'); R(-1, -37, 2, 3, '#2a5a2a');
-    }
+    const P = {
+      zombie: { robe: '#2f6f8f', skin: '#5f9045', hair: '#3f6a2e', eye: '#1a2a1a', nose: '#4a7a36' },
+      husk: { robe: '#8a7448', skin: '#c2aa78', hair: '#8a7448', eye: '#2a2418', nose: '#a88f5a' },
+      skeleton: { robe: '#b8b4a4', skin: '#e8e4d4', hair: '#c8c4b4', eye: '#1a1a1a', nose: '#b8b4a4' },
+      spider: { robe: '#25252c', skin: '#33333c', hair: '#1d1d23', eye: '#e04040', nose: '#1d1d23' },
+      cave_spider: { robe: '#3a2a54', skin: '#4a3a68', hair: '#2d2040', eye: '#ff5050', nose: '#2d2040' },
+      slime: { robe: '#3f9a35', skin: '#66c254', hair: '#3f9a35', eye: '#1a3a16', nose: '#3f9a35' },
+      creeper: { robe: '#2f7a2a', skin: '#4caf50', hair: '#2f7a2a', eye: '#111111', nose: '#2a5a2a' },
+      enderman: { robe: '#16121e', skin: '#1a1426', hair: '#16121e', eye: '#e070ff', nose: '#1a1426' },
+      witch: { robe: '#5a3a7a', skin: '#c08a65', hair: '#3a2450', eye: '#3f7a35', nose: '#a8734f' },
+      magma_cube: { robe: '#c45a1a', skin: '#ffb02a', hair: '#3a1a10', eye: '#2a0a00', nose: '#c45a1a' },
+      guardian: { robe: '#2f7a7a', skin: '#3f8a8a', hair: '#2a6a6a', eye: '#e07030', nose: '#2a6a6a' },
+    };
+    const p = P[m.type] || P.zombie, tall = m.type === 'enderman', big = m.type === 'guardian', sc = big ? 1.5 : 1;
+    g.save(); g.scale(sc, sc);
+    const h = tall ? 10 : 0;
+    const bob = m.type === 'slime' || m.type === 'magma_cube' ? Math.round(Math.abs(Math.sin(time * .006 + m.x)) * 4) : 0;
+    R(-8, -8, 7, 8, shade(p.robe, .7)); R(1, -8, 7, 8, shade(p.robe, .7));
+    R(-7, -16 - h + bob, 14, 10 + h, p.robe); R(-7, -16 - h + bob, 14, 3, shade(p.robe, 1.2)); R(-7, -9, 14, 2, '#00000033');
+    R(-10, -14 - h + swing + bob, 20, 5, shade(p.robe, 1.1)); R(-10, -14 - h + swing + bob, 20, 2, '#ffffff25'); R(-4, -12 - h + swing + bob, 8, 3, p.skin);
+    R(-16, -48 - h + bob, 32, 32, p.skin); R(-16, -48 - h + bob, 32, 7, p.hair); R(-15, -41 - h + bob, 30, 3, shade(p.hair, .8));
+    R(-12, -34 - h + bob, 9, 6, '#ffffff'); R(3, -34 - h + bob, 9, 6, '#ffffff'); R(-9, -33 - h + bob, 5, 5, p.eye); R(4, -33 - h + bob, 5, 5, p.eye);
+    R(-4, -31 - h + bob, 8, 13, p.nose); R(-4, -20 - h + bob, 8, 2, shade(p.nose, .8));
+    if (m.type === 'witch') { R(-20, -52 - h + bob, 40, 5, '#2a1a3a'); R(-12, -64 - h + bob, 24, 13, '#3a2450'); R(-7, -74 - h + bob, 14, 11, '#4a3068'); }
+    if (m.type === 'skeleton') R(-16, -51 - h + bob, 32, 3, '#ffffff');
+    if (m.type === 'creeper') R(-5, -26 - h + bob, 10, 10, '#111111');
+    if (m.type === 'guardian') for (let i = 0; i < 5; i++) R(-15 + i * 7, -56 - h + bob, 4, 8, '#2a6a6a');
+    if (m.type === 'enderman') { g.globalAlpha = .6 * Math.abs(Math.sin(time * .01 + m.x)); R(-14, -30, 3, 3, '#b040ff'); R(12, -22, 3, 3, '#b040ff'); g.globalAlpha = 1; }
+    g.restore();
   };
   const mob = m => {
     if (!m.alive) return;
@@ -372,9 +381,9 @@ export function drawScene(ctx, c, o) {
     if (bx < -70 || by < -80 || bx > c.width + 70 || by > c.height + 90) return;
     const step = Math.sin(time * .012 + m.x) * 2, bob = Math.round(Math.abs(Math.sin(time * .008 + m.y)) * 1.5);
     shadow(bx, by, 15);
-    outlined(bx, by, 64, 76, () => mobSprite(m, Math.round(step)));
-    label((m.name || 'Potwór') + '  Lv.' + (m.level || 1), bx, by - 62 - bob);
-    if (m.hp < m.maxHp) healthBar(bx, by - 56 - bob, m.hp / m.maxHp);
+    outlined(bx, by, 84, 110, () => mobSprite(m, Math.round(step)));
+    label(m.name || 'Potwór', bx, by - 80 - bob);
+    if (m.hp < m.maxHp) healthBar(bx, by - 72 - bob, m.hp / m.maxHp);
     if (m.hit && time - m.hit < 140) { g.globalAlpha = .45; g.fillStyle = '#fff'; g.fillRect(bx - 18, by - 52, 36, 52); g.globalAlpha = 1; }
   };
   const remote = p => {
@@ -407,8 +416,9 @@ export function drawScene(ctx, c, o) {
   };
 
   // ---------- warstwa terenu ----------
+  const locMask = isInterior(px, py) ? (() => { const ib = interiorAt(px, py), o = ib && interiorOrigin(ib); return (x, y) => !!o && x >= o.x && x < o.x + INT_W && y >= o.y && y < o.y + INT_H; })() : isMine(px, py) ? ((x, y) => { const lx = x - MINE_OFFSET, ly = y - MINE_OFFSET; return lx >= 0 && ly >= 0 && lx < MINE_W && ly < MINE_H; }) : null;
   for (let gy = 0; gy < rows; gy++) for (let gx = 0; gx < cols; gx++) {
-    const wx = minX + gx, wy = minY + gy, sx = wx * T - cx0, sy = wy * T - cy0, v = hash(wx, wy), t = tileAt(wx, wy);
+    const wx = minX + gx, wy = minY + gy, sx = wx * T - cx0, sy = wy * T - cy0, v = hash(wx, wy), t = tileAt(wx, wy); if (locMask && !locMask(wx, wy)) { R(sx, sy, T, T, '#000'); continue; }
     if (t === 'path' && isRiver(wx, wy)) { bridgeWater(sx, sy); decks.push(() => bridgeDeck(sx, sy, wx)); continue; }
     const tone = groundTone(wx, wy), gcol = GRASS_PAL[tone][0];
     if (t === 'water') {
@@ -424,7 +434,10 @@ export function drawScene(ctx, c, o) {
       const pc = n => tileAt(wx + n[0], wy + n[1]); if (pc([0, -1]) !== 'path') jag(sx, sy, 0, gcol, 2, wx); if (pc([0, 1]) !== 'path') jag(sx, sy, 1, gcol, 2, wx + 40); if (pc([-1, 0]) !== 'path') jag(sx, sy, 2, gcol, 2, wy); if (pc([1, 0]) !== 'path') jag(sx, sy, 3, gcol, 2, wy + 40);
     } else if (t === 'sand') img(X.sand, sx, sy);
     else if (t === 'cave') img(X.cave, sx, sy);
-    else if (t === 'minewall') { img(X.cave, sx, sy); R(sx, sy, T, T, '#0004'); }
+    else if (t === 'minewall') { const mlx = wx - MINE_OFFSET, mly = wy - MINE_OFFSET; if (mlx < 0 || mly < 0 || mlx >= MINE_W || mly >= MINE_H) R(sx, sy, T, T, '#000'); else { img(X.cave, sx, sy); R(sx, sy, T, T, '#0004'); } }
+    else if (t === 'intwall') { const ib0 = interiorAt(px, py), o0 = ib0 && interiorOrigin(ib0), inRoom = o0 && wx >= o0.x && wx < o0.x + INT_W && wy >= o0.y && wy < o0.y + INT_H; if (!inRoom) R(sx, sy, T, T, '#000'); else { img(X.planks, sx, sy); R(sx, sy, T, T, '#00000066'); R(sx, sy + T - 4, T, 4, '#2b1b10'); } }
+    else if (t === 'intfloor') { img(X.planks, sx, sy); if (v > .5) R(sx, sy, T, T, '#0000001a'); R(sx, sy + T - 1, T, 1, '#0003'); }
+    else if (t === 'intdoor') { img(X.planks, sx, sy); R(sx + 4, sy + 2, T - 8, T - 2, OUT); R(sx + 6, sy + 4, T - 12, T - 4, '#7a4e26'); R(sx + T - 12, sy + 16, 3, 3, '#e8c870'); label('WYJŚCIE', sx + 16, sy - 6); }
     else if (t === 'minefloor') {
       img(X.mineFloor[(v * 4) | 0], sx, sy);
       if (v > .965) { R(sx + 12, sy + 16, 3, 8, '#c8c8b0'); R(sx + 9, sy + 13, 9, 4, '#d8d8c0'); }
@@ -452,12 +465,11 @@ export function drawScene(ctx, c, o) {
   decks.forEach(f => f());
   if (target) { g.strokeStyle = '#fff'; g.globalAlpha = .6 + .3 * Math.sin(time * .01); g.lineWidth = 2; g.strokeRect(target.x * T - cx0 + 1, target.y * T - cy0 + 1, 30, 30); g.globalAlpha = 1; }
   blocks.forEach(b => { const sx = b.x * T - cx0, sy = b.y * T - cy0; if (sx < -40 || sy < -60 || sx > c.width + 40 || sy > c.height + 40) return; const tex = b.blockKey === 'block-stone' ? (hash(b.x, b.y) > .5 ? X.cobble : X.stoneB) : b.blockKey === 'block-wood' ? X.planks : (hash(b.x, b.y) > .5 ? X.dirtB : X.dirt); objs.push({ y: b.y, f: () => block(sx, sy, tex, b.x, b.y) }); });
-  (chests || []).forEach(ch => { if (ch.x !== undefined && ch.y !== undefined) objs.push({ y: ch.y, f: () => chestSprite(ch) }); });
-  (mobs || []).forEach(m => objs.push({ y: m.y, f: () => mob(m) }));
-  STRUCTS.forEach(s => { if (s.t !== 'farm') objs.push({ y: s.y + s.h - 1, f: () => struct(s) }); });
-  NPCS.forEach(n => objs.push({ y: n.y, f: () => villager(n) }));
-  AMB.forEach(a => objs.push({ y: a.y + Math.cos(time * a.sp * 1.3 + a.ph) * a.ay, f: () => ambient(a) }));
-  COWS.forEach(k => objs.push({ y: k.y, f: () => animal(k) }));
+  (chests || []).forEach(ch => { if (ch.x !== undefined && ch.y !== undefined && (!locMask || locMask(ch.x, ch.y))) objs.push({ y: ch.y, f: () => chestSprite(ch) }); });
+  (mobs || []).forEach(m => { if (!locMask || locMask(Math.round(m.x), Math.round(m.y))) objs.push({ y: m.y, f: () => mob(m) }); });
+  if (!isInterior(px, py)) STRUCTS.forEach(s => { if (s.t !== 'farm') objs.push({ y: s.y + s.h - 1, f: () => struct(s) }); });
+  if (isInterior(px, py)) { const ib = interiorAt(px, py), n0 = ib && NPCS.find(n => n.id === ib.npc); if (n0) { const s0 = interiorNpcSpot(ib); objs.push({ y: s0.y, f: () => villager({ ...n0, x: s0.x, y: s0.y }) }); } } else NPCS.forEach(n => objs.push({ y: n.y, f: () => villager(n) }));
+  if (!isInterior(px, py)) { AMB.forEach(a => objs.push({ y: a.y + Math.cos(time * a.sp * 1.3 + a.ph) * a.ay, f: () => ambient(a) })); COWS.forEach(k => objs.push({ y: k.y, f: () => animal(k) })); }
   (players || []).forEach(p => objs.push({ y: p.y, f: () => remote(p) }));
   objs.push({ y: py, f: player });
   objs.sort((a, b) => a.y - b.y).forEach(o2 => o2.f());
@@ -472,8 +484,8 @@ export function drawScene(ctx, c, o) {
   // delikatne, ciepłe światło z lewego górnego rogu (jak na zdjęciu)
   const gr = ctx.createLinearGradient(0, 0, c.width, c.height); gr.addColorStop(0, 'rgba(255,250,190,.10)'); gr.addColorStop(.45, 'rgba(255,250,190,0)'); gr.addColorStop(1, 'rgba(25,20,70,.10)'); ctx.fillStyle = gr; ctx.fillRect(0, 0, c.width, c.height);
   if (isMine(px, py)) {
-    const dark = ctx.createRadialGradient(c.width / 2, c.height / 2, 45, c.width / 2, c.height / 2, Math.max(c.width, c.height) * .62);
-    dark.addColorStop(0, 'rgba(0,0,0,0)'); dark.addColorStop(.55, 'rgba(0,0,0,.22)'); dark.addColorStop(1, 'rgba(2,3,10,.78)');
+    const half = (light || 1.5) * T, cxm = c.width / 2, cym = c.height / 2 + 4, soft = 10; ctx.fillStyle = 'rgba(1,1,4,.99)'; ctx.fillRect(0, 0, c.width, cym - half - soft); ctx.fillRect(0, cym + half + soft, c.width, c.height - (cym + half + soft)); ctx.fillRect(0, cym - half - soft, cxm - half - soft, 2 * (half + soft)); ctx.fillRect(cxm + half + soft, cym - half - soft, c.width - (cxm + half + soft), 2 * (half + soft)); for (let i = 0; i < soft; i++) { const a = .99 * (1 - i / soft); ctx.strokeStyle = 'rgba(1,1,4,' + a.toFixed(3) + ')'; ctx.lineWidth = 1; ctx.strokeRect(cxm - half - soft + i + .5, cym - half - soft + i + .5, 2 * (half + soft - i) - 1, 2 * (half + soft - i) - 1); } const dark = ctx.createRadialGradient(cxm, cym, 0, cxm, cym, 1);
+    dark.addColorStop(0, 'rgba(0,0,0,0)'); dark.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = dark; ctx.fillRect(0, 0, c.width, c.height);
   }
   if (hurtAt && time - hurtAt < 420) {

@@ -2,6 +2,9 @@
 export const SIZE = 250;
 export const MAX_STACK = 64;
 export const CHEST_SLOTS = 27;
+export const WORLD_SEED = 20260607;
+// Deterministyczny generator losowy (mulberry32): ten sam seed daje ten sam świat na froncie i backendzie.
+export const seeded = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
 export const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
 const inMount = (x, y) => x >= 44 && x <= 90 && y >= 6 && y <= 50;
@@ -68,7 +71,7 @@ export function zoneInfo(x, y) {
   return { name: n[0].toUpperCase(), subtitle: n[1].toUpperCase(), color: '#a8e879' };
 }
 
-export const STRUCTS = [
+const BASE_STRUCTS = [
   // Zielone Doliny
   { t: 'house', id: 'mayor', x: 10, y: 8, w: 4, h: 4 },
   { t: 'house', id: 'tavern', x: 20, y: 25, w: 3, h: 3 },
@@ -102,17 +105,51 @@ export const STRUCTS = [
   { t: 'shrine', id: 'shrine-1', x: 168, y: 118, w: 4, h: 4 },
   { t: 'tower', id: 'tower-1', x: 58, y: 218, w: 4, h: 4 },
 ];
+// Losowe (ale deterministyczne wg WORLD_SEED) przesunięcie budynków w obrębie wsi; domy nie nakładają się na siebie ani na zarezerwowane pola.
+const jitterStructs = () => {
+  const rnd = seeded(WORLD_SEED), placed = [];
+  const overlaps = (a, b, pad = 2) => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+  const reserved = s => s.t === 'mine' || s.t === 'farm' || !['house', 'stall', 'torch', 'hay'].includes(s.t) || s.id === 'mayor';
+  return BASE_STRUCTS.map(s => {
+    if (reserved(s)) { placed.push(s); return s; }
+    let best = s;
+    for (let i = 0; i < 24; i++) {
+      const c = { ...s, x: s.x + Math.round((rnd() - .5) * 10), y: s.y + Math.round((rnd() - .5) * 8) };
+      if (c.x < 30 && c.x > 5 && c.y > 17 && c.y < 22) continue;
+      if (!placed.some(p => overlaps(c, p, s.t === 'house' ? 2 : 0))) { best = c; break; }
+    }
+    placed.push(best);
+    return best;
+  });
+};
+export const STRUCTS = jitterStructs();
+// Przesunięcie każdej struktury względem pozycji bazowej; służy do przesuwania NPC, skrzyń i miejsc razem z budynkami.
+const structShift = (bx, by) => {
+  let best = null, bd = Infinity;
+  BASE_STRUCTS.forEach((b, i) => {
+    if (b.t === 'mine' || b.t === 'torch' || b.t === 'hay' || b.t === 'stall' || b.t === 'farm') return;
+    const d = Math.abs(bx - (b.x + b.w / 2)) + Math.abs(by - (b.y + b.h / 2));
+    if (d < bd) { bd = d; best = i; }
+  });
+  if (best === null || bd > 14) return { dx: 0, dy: 0 };
+  return { dx: STRUCTS[best].x - BASE_STRUCTS[best].x, dy: STRUCTS[best].y - BASE_STRUCTS[best].y };
+};
+export const shiftWithStructs = list => list.map(o => {
+  if (o.x === undefined || o.x >= 10000) return o;
+  const { dx, dy } = structShift(o.x, o.y);
+  return dx || dy ? { ...o, x: o.x + dx, y: o.y + dy } : o;
+});
 export const MINE_STRUCT = STRUCTS.find(s => s.t === 'mine');
 export const isRiver = (x, y) => Math.abs(x - (24 + Math.round(Math.sin(y * .12) * 3))) <= 2;
 
-export const PLACES = [
+export const PLACES = shiftWithStructs([
   { id: 'mine', name: 'Kopalnia Głębin', x: 46, y: 19, kind: 'mine', color: '#ffcf7a' },
   { id: 'ruin-1', name: 'Stare Ruiny', x: 88, y: 68, kind: 'ruin', color: '#b8b8c0' },
   { id: 'camp-1', name: 'Obóz Wędrowców', x: 120, y: 149, kind: 'camp', color: '#e8b070' },
   { id: 'light-1', name: 'Latarnia Morska', x: 207, y: 60, kind: 'lighthouse', color: '#ffe08a' },
   { id: 'shrine-1', name: 'Kapliczka Świtu', x: 170, y: 120, kind: 'shrine', color: '#b7e8ff' },
   { id: 'tower-1', name: 'Wieża Maga Azura', x: 60, y: 220, kind: 'tower', color: '#c9a0ff' },
-];
+]);
 
 /* ---------- Kopalnia: osobny, proceduralny poziom pod ziemią ---------- */
 // Współrzędne kopalni są przesunięte o MINE_OFFSET, dzięki czemu cały świat
@@ -125,7 +162,9 @@ export const MINE_EXIT = { x: MINE_OFFSET + 28, y: MINE_OFFSET + 36 };
 export const MINE_RETURN = { x: 43, y: 20 };
 export const isMine = (x, y) => x >= MINE_OFFSET && y >= MINE_OFFSET;
 export const zoneAt = (x, y) => isMine(Number(x), Number(y)) ? 'mine' : 'overworld';
-export const boundsFor = (x, y) => isMine(Number(x), Number(y))
+export const boundsFor = (x, y) => (Number(x) >= 20000 && Number(y) < 10000)
+  ? (() => { const ox = 20000 + Math.floor((Number(x) - 20000 + 3) / 20) * 20, oy = 100; return { minX: ox + 1, maxX: ox + 11, minY: oy + 1, maxY: oy + 8 }; })()
+  : isMine(Number(x), Number(y))
   ? { minX: MINE_OFFSET + 1, maxX: MINE_OFFSET + MINE_W - 2, minY: MINE_OFFSET + 1, maxY: MINE_OFFSET + MINE_H - 2 }
   : { minX: 2, maxX: SIZE - 3, minY: 2, maxY: SIZE - 3 };
 
@@ -165,29 +204,44 @@ export function mineTileAt(x, y) {
   if (hash(Math.floor(lx / 4) + 333, Math.floor(ly / 4) + 777) > .9) return 'minefloor';
   return 'minewall';
 }
+// Poziom kopalni: 1 = okolice wejścia, 2 = środek, 3 = najgłębsze groty (północ).
+export const mineLevelAt = (x, y) => { const ly = y - MINE_OFFSET; return ly >= 26 ? 1 : ly >= 13 ? 2 : 3; };
 export function mineResourceAt(x, y) {
   if (mineTileAt(x, y) !== 'minewall') return null;
   const lx = x - MINE_OFFSET, ly = y - MINE_OFFSET;
   if (lx < 1 || ly < 1 || lx >= MINE_W - 1 || ly >= MINE_H - 1) return null;
   // Im dalej od wejścia (mniejsze ly), tym głębiej i tym lepsze rudy.
-  const depth = Math.max(0, MINE_H - ly), r = hash(x * 5 + 3, y * 7 + 9), vein = hash(Math.floor(lx / 3) + 7, Math.floor(ly / 3) + 13);
-  if (depth >= 34 && vein > .62 && r > .8) return 'emerald_ore';
-  if (depth >= 30 && vein > .7 && r > .86) return 'diamond_ore';
-  if (depth >= 23 && r > .8) return 'gold_ore';
-  if (depth >= 14 && r > .66) return 'iron_ore';
-  if (r > .46) return 'coal_ore';
+  const level = mineLevelAt(x, y), r = hash(x * 5 + 3, y * 7 + 9), vein = hash(Math.floor(lx / 3) + 7, Math.floor(ly / 3) + 13);
+  if (level === 3) {
+    if (vein > .6 && r > .84) return 'emerald_ore';
+    if (vein > .55 && r > .8) return 'diamond_ore';
+    if (r > .68) return 'gold_ore';
+    if (r > .55) return 'iron_ore';
+    if (r > .42) return 'coal_ore';
+    return 'stone';
+  }
+  if (level === 2) {
+    if (vein > .75 && r > .93) return 'diamond_ore';
+    if (r > .78) return 'gold_ore';
+    if (r > .58) return 'iron_ore';
+    if (r > .42) return 'coal_ore';
+    return 'stone';
+  }
+  if (r > .86) return 'iron_ore';
+  if (r > .5) return 'coal_ore';
   return 'stone';
 }
 
 /* ---------- Świat powierzchni ---------- */
 export function tileAt(x, y) {
+  if (Number(x) >= 20000 && Number(y) < 10000) return interiorTileAt(x, y);
   if (isMine(x, y)) return mineTileAt(x, y);
   if (Math.abs(y - 19) < 1 && x > 10 && x < 44) return 'path'; // droga + most do kopalni
   const rx = 24 + Math.round(Math.sin(y * .12) * 3);
   if (Math.abs(x - rx) < 2) return 'water';
   if (Math.abs(x - rx) === 2) return 'bank';
   const s = STRUCTS.find(s => x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h);
-  if (s) return s.t === 'farm' ? 'farm' : s.t === 'mine' ? 'mineentry' : 'house';
+  if (s && ['house', 'farm', 'mine'].includes(s.t)) return s.t === 'farm' ? 'farm' : s.t === 'mine' ? 'mineentry' : 'house';
   if (x > 7 && x < 17 && y > 7 && y < 15) return 'path';
   // Ścieżki w wioskach (krzyż na środku).
   for (const v of VILLAGES) {
@@ -208,12 +262,13 @@ export function resourceAt(x, y) {
   if (isMine(x, y)) return mineResourceAt(x, y);
   const t = tileAt(x, y);
   if (t === 'cave') {
-    if (y % 9 < 2 || (x - 44) % 14 < 2) return null; // tunele
+    if (Math.abs(y - 19) <= 2 || (Math.abs(y - 17) <= 3 && x <= 52)) return null; // wolna droga do wejścia kopalni
+    if (hash(Math.floor(x / 5) + 91, Math.floor(y / 5) + 17) > .8) return null; // polany w górach
     const d = x - 44, r = hash(x + 9, y + 7);
     if (r > .97 && d > 30) return 'diamond_ore';
     if (r > .93 && d > 18) return 'gold_ore';
-    if (r > .86 && d > 8) return 'iron_ore';
-    if (r > .78) return 'coal_ore';
+    if (r > .95 && d > 8) return 'iron_ore';
+    if (r > .94) return 'coal_ore';
     return 'stone';
   }
   const b = biome(x, y), r = hash(x + 311, y - 97);
@@ -242,7 +297,18 @@ export function buildingAt(x, y) {
 }
 export const mineDoor = () => ({ x: MINE_STRUCT.x + Math.floor(MINE_STRUCT.w / 2), y: MINE_STRUCT.y + MINE_STRUCT.h - 1 });
 
-export const NPCS = [
+// Po losowym przesunięciu odsuwa obiekt z zablokowanego pola (dom, woda, drzewo, skała) na najbliższe wolne.
+const nudgeFree = list => list.map(o => {
+  if (o.x === undefined || o.x >= 10000) return o;
+  const bad = (x, y) => ['house', 'water', 'bank', 'minewall', 'mineentry', 'farm'].includes(tileAt(x, y)) || !!resourceAt(x, y);
+  if (!bad(o.x, o.y)) return o;
+  for (let r = 1; r <= 5; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    if (!bad(o.x + dx, o.y + dy)) return { ...o, x: o.x + dx, y: o.y + dy };
+  }
+  return o;
+});
+export const NPCS = nudgeFree(shiftWithStructs([
   { id: 'mayor', name: 'Burmistrz Alfred', x: 11, y: 13, color: '#6b3fa0', say: 'Witaj, wędrowcze! Nasza wioska potrzebuje pomocnej ręki.' },
   { id: 'smith', name: 'Kowal Brom', x: 15, y: 13, color: '#5a4632', apron: '#1f1f1f', say: 'Dobra stal wymaga dobrego kamienia i żelaza.' },
   { id: 'miner', name: 'Górnik Gruby', x: 42, y: 19, color: '#8b5a2b', hat: 'helmet', say: 'Kopalnia na wschodzie kryje skarby. Im głębiej, tym lepsze rudy.' },
@@ -266,7 +332,7 @@ export const NPCS = [
   // Samotne miejsca
   { id: 'mage', name: 'Mag Azur', x: 60, y: 222, color: '#4a3a8a', say: 'Wieża pamięta czasy, gdy gwiazdy były bliżej. Weź, co znajdziesz.' },
   { id: 'pilgrim', name: 'Pielgrzymka Ola', x: 170, y: 117, color: '#8a7a4a', say: 'Kapliczka świeci nocą. Mówią, że spełnia jedno życzenie.' },
-];
+]));
 
 export const ITEMS = {
   'block-dirt': ['Ziemia', 'common'], 'block-stone': ['Kamień', 'common'], 'block-wood': ['Deski dębowe', 'uncommon'],
@@ -281,7 +347,7 @@ export const ITEMS = {
   slime_ball: ['Kula szlamu', 'common'], rotten_flesh: ['Zgniłe mięso', 'common'], leather: ['Skóra', 'uncommon'],
   emerald: ['Szmaragd', 'rare'], golden_apple: ['Złote jabłko', 'epic'], arrow: ['Strzała', 'common'],
   map: ['Mapa świata', 'rare'], ender_pearl: ['Perła endermana', 'rare'], magma_cream: ['Krem magmy', 'uncommon'],
-  glowstone_dust: ['Pył światła', 'uncommon'], relic: ['Relikt przodków', 'epic'],
+  glowstone_dust: ['Pył światła', 'uncommon'], relic: ['Relikt przodków', 'epic'], recipe_book: ['Księga receptur', 'rare'],
 };
 export const DROPS = { tree: ['block-wood', 2], stone: ['block-stone', 1], coal_ore: ['coal', 1], iron_ore: ['iron_ore', 1], gold_ore: ['gold_ore', 1], emerald_ore: ['emerald', 1], diamond_ore: ['diamond', 1] };
 export const TIERS = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'];
@@ -309,7 +375,7 @@ export const RECIPES = [
 export const matchRecipe = ing => RECIPES.find(r => { const a = Object.keys(r.in), b = Object.keys(ing); return a.length === b.length && a.every(k => ing[k] === r.in[k]); });
 export const QUESTS = [
   { key: 'm1', npc: 'mayor', title: 'Drewno na start', text: 'Zetnij drzewa i przynieś mi 4 deski. W nagrodę dostaniesz mapę okolicy.', need: { 'block-wood': 4 }, reward: { xp: 20, mcoins: 15, recipes: ['stick', 'wooden_pickaxe'], items: { map: 1 } } },
-  { key: 'm2', npc: 'mayor', after: 'm1', title: 'Pierwsze narzędzie', text: 'Wytwórz drewniany kilof i pokaż mi go.', need: { wooden_pickaxe: 1 }, reward: { xp: 40, mcoins: 30, recipes: ['torch'] } },
+  { key: 'm2', npc: 'mayor', after: 'm1', title: 'Pierwsze narzędzie', text: 'Wytwórz drewniany kilof i pokaż mi go. W nagrodę dostaniesz księgę receptur.', need: { wooden_pickaxe: 1 }, reward: { xp: 40, mcoins: 30, recipes: ['torch'], items: { recipe_book: 1 } } },
   { key: 's1', npc: 'smith', after: 'm2', title: 'Kamień na kuźnię', text: 'Wykop w kopalni 10 kamieni.', need: { 'block-stone': 10 }, reward: { xp: 40, mcoins: 25, recipes: ['stone_pickaxe'] } },
   { key: 'g1', npc: 'miner', after: 'm2', title: 'Węgiel do latarni', text: 'Przynieś 5 sztuk węgla.', need: { coal: 5 }, reward: { xp: 50, mcoins: 40, recipes: ['iron_ingot'] } },
   { key: 'g2', npc: 'miner', after: 'g1', title: 'Żelazo!', text: 'Wytop 3 sztabki żelaza. Ruda + węgiel.', need: { iron_ingot: 3 }, reward: { xp: 80, mcoins: 60, recipes: ['iron_pickaxe', 'iron_sword'] } },
@@ -372,7 +438,7 @@ export const BUILDINGS = [
 ];
 
 /* ---------- Skrzynki: 27 slotów, łup losowany przy pierwszym otwarciu ---------- */
-export const CHESTS = [
+export const CHESTS = nudgeFree(shiftWithStructs([
   {
     id: 'chest-mayor', name: 'Skrzynia burmistrza', mcoins: 25, xp: 10,
     loot: [
@@ -492,17 +558,69 @@ export const CHESTS = [
       { key: 'emerald', min: 1, max: 1 }, { key: 'map', min: 1, max: 1, chance: .35 },
     ],
   },
+]));
+
+/* ---------- Losowe skrzynie we wioskach (2-4 na wioskę) ---------- */
+const VILLAGE_LOOT = [
+  [{ key: 'bread', min: 1, max: 3 }, { key: 'apple', min: 1, max: 3 }, { key: 'torch', min: 1, max: 3, chance: .6 }],
+  [{ key: 'coal', min: 2, max: 5 }, { key: 'stick', min: 2, max: 6 }, { key: 'iron_ingot', min: 1, max: 2, chance: .4 }],
+  [{ key: 'leather', min: 1, max: 2 }, { key: 'bread', min: 2, max: 4 }, { key: 'emerald', min: 1, max: 1, chance: .3 }],
+  [{ key: 'torch', min: 2, max: 5 }, { key: 'gold_ore', min: 1, max: 2, chance: .4 }, { key: 'golden_apple', min: 1, max: 1, chance: .1 }],
 ];
+const villageChests = () => {
+  const rnd = seeded(WORLD_SEED + 777), out = [];
+  const bad = (x, y) => ['house', 'water', 'bank', 'minewall', 'mineentry', 'farm', 'path'].includes(tileAt(x, y)) || !!resourceAt(x, y) || NPCS.some(n => n.x === x && n.y === y) || CHESTS.some(c => c.x === x && c.y === y) || out.some(c => c.x === x && c.y === y);
+  for (const v of VILLAGES) {
+    const count = 2 + Math.floor(rnd() * 3);
+    let made = 0;
+    for (let tries = 0; tries < 200 && made < count; tries++) {
+      const a = rnd() * Math.PI * 2, d = 3 + rnd() * (v.r - 5);
+      const x = Math.round(v.x + Math.cos(a) * d), y = Math.round(v.y + Math.sin(a) * d);
+      if (x < 3 || y < 3 || x > SIZE - 4 || y > SIZE - 4 || bad(x, y)) continue;
+      out.push({ id: 'vc-' + v.id + '-' + made, name: 'Skrzynia w ' + v.name, x, y, mcoins: 10 + Math.floor(rnd() * 15), xp: 5 + Math.floor(rnd() * 10), loot: VILLAGE_LOOT[Math.floor(rnd() * VILLAGE_LOOT.length)] });
+      made++;
+    }
+  }
+  return out;
+};
+CHESTS.push(...villageChests());
+
+/* ---------- Wnętrza budynków: osobne lokacje (x >= 20000, y < 10000), każdy budynek ma własny pokój 13x9 ---------- */
+export const INTERIOR_X = 20000;
+export const INTERIOR_Y = 100;
+export const INT_W = 13;
+export const INT_H = 9;
+export const isInterior = (x, y) => Number(x) >= INTERIOR_X && Number(y) < 10000;
+export const interiorOrigin = b => ({ x: INTERIOR_X + BUILDINGS.indexOf(b) * 20, y: INTERIOR_Y });
+export const interiorIndexAt = (x, y) => isInterior(x, y) ? Math.floor((x - INTERIOR_X + 3) / 20) : -1;
+export const interiorAt = (x, y) => BUILDINGS[interiorIndexAt(x, y)] || null;
+export const interiorSpawn = b => { const o = interiorOrigin(b); return { x: o.x + 6, y: o.y + 7 }; };
+export const interiorExit = b => { const o = interiorOrigin(b); return { x: o.x + 6, y: o.y + 8 }; };
+export const interiorNpcSpot = b => { const o = interiorOrigin(b); return { x: o.x + 3, y: o.y + 2 }; };
+export const interiorTileAt = (x, y) => {
+  const b = interiorAt(x, y);
+  if (!b) return 'intwall';
+  const o = interiorOrigin(b), lx = x - o.x, ly = y - o.y;
+  if (lx < 0 || ly < 0 || lx >= INT_W || ly >= INT_H) return 'intwall';
+  if (lx === 6 && ly === INT_H - 1) return 'intdoor';
+  if (lx === 0 || ly === 0 || lx === INT_W - 1 || ly === INT_H - 1) return 'intwall';
+  return 'intfloor';
+};
+// Skrzynie z budynków stoją teraz w środku, przy tylnej ścianie.
+BUILDINGS.forEach(b => {
+  const o = interiorOrigin(b);
+  b.chests.forEach((id, i) => { const c = CHESTS.find(ch => ch.id === id); if (c) { c.x = o.x + 9 + (i % 2); c.y = o.y + 2 + Math.floor(i / 2); } });
+});
 
 /* ---------- Potwory i walka ---------- */
 export const MOB_TYPES = {
-  zombie: { name: 'Zombie', hp: 16, dmg: 4, speed: .012, xp: 14, color: '#4f7a3a' },
+  zombie: { name: 'Zombie', hp: 20, dmg: 3, speed: .012, xp: 14, color: '#4f7a3a' },
   husk: { name: 'Husk', hp: 20, dmg: 5, speed: .009, xp: 20, color: '#b09a6a' },
-  skeleton: { name: 'Szkielet', hp: 12, dmg: 5, speed: .010, xp: 16, color: '#d8d4c4', ranged: true },
-  spider: { name: 'Pająk', hp: 10, dmg: 3, speed: .022, xp: 12, color: '#2d2d33' },
+  skeleton: { name: 'Szkielet', hp: 20, dmg: 4, speed: .010, xp: 16, color: '#d8d4c4', ranged: true },
+  spider: { name: 'Pająk', hp: 16, dmg: 2, speed: .022, xp: 12, color: '#2d2d33' },
   cave_spider: { name: 'Jaskiniowy pająk', hp: 9, dmg: 4, speed: .026, xp: 14, color: '#3a2a44' },
   slime: { name: 'Slime', hp: 8, dmg: 2, speed: .009, xp: 8, color: '#5fbf4a' },
-  creeper: { name: 'Creeper', hp: 14, dmg: 9, speed: .011, xp: 18, color: '#4caf50' },
+  creeper: { name: 'Creeper', hp: 20, dmg: 8, speed: .011, xp: 18, color: '#4caf50' },
   enderman: { name: 'Enderman', hp: 18, dmg: 7, speed: .017, xp: 26, color: '#16121e' },
   witch: { name: 'Wiedźma', hp: 14, dmg: 6, speed: .008, xp: 24, color: '#4a2a5a', ranged: true },
   magma_cube: { name: 'Magmowy sześcian', hp: 22, dmg: 6, speed: .007, xp: 26, color: '#c45a1a' },
@@ -510,33 +628,33 @@ export const MOB_TYPES = {
 };
 export const MOB_SPAWNS = [
   // Kopalnia: każda komora ma własnych lokatorów.
-  { id: 'm-z1', type: 'zombie', x: MINE_OFFSET + 18, y: MINE_OFFSET + 22, level: 1 },
-  { id: 'm-z2', type: 'zombie', x: MINE_OFFSET + 33, y: MINE_OFFSET + 22, level: 1 },
-  { id: 'm-z3', type: 'zombie', x: MINE_OFFSET + 27, y: MINE_OFFSET + 38, level: 1 },
-  { id: 'm-s1', type: 'skeleton', x: MINE_OFFSET + 24, y: MINE_OFFSET + 8, level: 2 },
-  { id: 'm-s2', type: 'skeleton', x: MINE_OFFSET + 31, y: MINE_OFFSET + 6, level: 2 },
-  { id: 'm-s3', type: 'skeleton', x: MINE_OFFSET + 44, y: MINE_OFFSET + 17, level: 3 },
-  { id: 'm-p1', type: 'spider', x: MINE_OFFSET + 8, y: MINE_OFFSET + 17, level: 1 },
-  { id: 'm-p2', type: 'spider', x: MINE_OFFSET + 44, y: MINE_OFFSET + 18, level: 2 },
-  { id: 'm-p3', type: 'spider', x: MINE_OFFSET + 12, y: MINE_OFFSET + 30, level: 3 },
-  { id: 'm-cs1', type: 'cave_spider', x: MINE_OFFSET + 10, y: MINE_OFFSET + 33, level: 2 },
-  { id: 'm-cs2', type: 'cave_spider', x: MINE_OFFSET + 45, y: MINE_OFFSET + 30, level: 3 },
-  { id: 'm-c1', type: 'creeper', x: MINE_OFFSET + 20, y: MINE_OFFSET + 7, level: 2 },
-  { id: 'm-c2', type: 'creeper', x: MINE_OFFSET + 46, y: MINE_OFFSET + 32, level: 3 },
-  { id: 'm-sl1', type: 'slime', x: MINE_OFFSET + 28, y: MINE_OFFSET + 10, level: 1 },
-  { id: 'm-sl2', type: 'slime', x: MINE_OFFSET + 16, y: MINE_OFFSET + 19, level: 2 },
-  { id: 'm-h1', type: 'husk', x: MINE_OFFSET + 21, y: MINE_OFFSET + 18, level: 2 },
-  { id: 'm-e1', type: 'enderman', x: MINE_OFFSET + 6, y: MINE_OFFSET + 7, level: 3 },
-  { id: 'm-w1', type: 'witch', x: MINE_OFFSET + 50, y: MINE_OFFSET + 8, level: 3 },
-  { id: 'm-m1', type: 'magma_cube', x: MINE_OFFSET + 24, y: MINE_OFFSET + 18, level: 2 },
-  { id: 'm-boss', type: 'guardian', x: MINE_OFFSET + 28, y: MINE_OFFSET + 5, level: 5 },
+  { id: 'm-z1', type: 'zombie', x: MINE_OFFSET + 18, y: MINE_OFFSET + 22 },
+  { id: 'm-z2', type: 'zombie', x: MINE_OFFSET + 33, y: MINE_OFFSET + 22 },
+  { id: 'm-z3', type: 'zombie', x: MINE_OFFSET + 27, y: MINE_OFFSET + 38 },
+  { id: 'm-s1', type: 'skeleton', x: MINE_OFFSET + 24, y: MINE_OFFSET + 8 },
+  { id: 'm-s2', type: 'skeleton', x: MINE_OFFSET + 31, y: MINE_OFFSET + 6 },
+  { id: 'm-s3', type: 'skeleton', x: MINE_OFFSET + 44, y: MINE_OFFSET + 17 },
+  { id: 'm-p1', type: 'spider', x: MINE_OFFSET + 8, y: MINE_OFFSET + 17 },
+  { id: 'm-p2', type: 'spider', x: MINE_OFFSET + 44, y: MINE_OFFSET + 18 },
+  { id: 'm-p3', type: 'spider', x: MINE_OFFSET + 12, y: MINE_OFFSET + 30 },
+  { id: 'm-cs1', type: 'cave_spider', x: MINE_OFFSET + 10, y: MINE_OFFSET + 33 },
+  { id: 'm-cs2', type: 'cave_spider', x: MINE_OFFSET + 45, y: MINE_OFFSET + 30 },
+  { id: 'm-c1', type: 'creeper', x: MINE_OFFSET + 20, y: MINE_OFFSET + 7 },
+  { id: 'm-c2', type: 'creeper', x: MINE_OFFSET + 46, y: MINE_OFFSET + 32 },
+  { id: 'm-sl1', type: 'slime', x: MINE_OFFSET + 28, y: MINE_OFFSET + 10 },
+  { id: 'm-sl2', type: 'slime', x: MINE_OFFSET + 16, y: MINE_OFFSET + 19 },
+  { id: 'm-h1', type: 'husk', x: MINE_OFFSET + 21, y: MINE_OFFSET + 18 },
+  { id: 'm-e1', type: 'enderman', x: MINE_OFFSET + 6, y: MINE_OFFSET + 7 },
+  { id: 'm-w1', type: 'witch', x: MINE_OFFSET + 50, y: MINE_OFFSET + 8 },
+  { id: 'm-m1', type: 'magma_cube', x: MINE_OFFSET + 24, y: MINE_OFFSET + 18 },
+  { id: 'm-boss', type: 'guardian', x: MINE_OFFSET + 28, y: MINE_OFFSET + 5 },
   // Powierzchnia: nocne stworzenia w mrocznych zakątkach.
-  { id: 'w-z1', type: 'zombie', x: 34, y: 108, level: 2 },
-  { id: 'w-s1', type: 'skeleton', x: 98, y: 128, level: 2 },
-  { id: 'w-p1', type: 'spider', x: 78, y: 96, level: 2 },
-  { id: 'w-sl1', type: 'slime', x: 118, y: 152, level: 2 },
-  { id: 'w-e1', type: 'enderman', x: 182, y: 176, level: 3 },
-  { id: 'w-c1', type: 'creeper', x: 32, y: 58, level: 2 },
+  { id: 'w-z1', type: 'zombie', x: 34, y: 108 },
+  { id: 'w-s1', type: 'skeleton', x: 98, y: 128 },
+  { id: 'w-p1', type: 'spider', x: 78, y: 96 },
+  { id: 'w-sl1', type: 'slime', x: 118, y: 152 },
+  { id: 'w-e1', type: 'enderman', x: 182, y: 176 },
+  { id: 'w-c1', type: 'creeper', x: 32, y: 58 },
 ];
 export const LOOT_TABLES = {
   zombie: [

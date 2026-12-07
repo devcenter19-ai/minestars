@@ -196,3 +196,20 @@ button.inv-slot:hover{border-color:#e0c47e;background:#3a372d}
  .mc-hud-bars{max-width:150px}
 }
 
+
+/* ---------- Skrzynia 3x9 ---------- */
+.chest-modal{width:min(560px,100%)}
+.chest-grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(3,auto);gap:4px;margin:14px 0;padding:8px;background:#b9a97f;border:2px solid #8f7c5b}
+.chest-grid .inv-slot{width:auto;height:auto;aspect-ratio:1}
+.chest-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:520px){.chest-grid{gap:2px;padding:5px}.chest-actions{width:100%;justify-content:stretch}}
+
+
+/* ---------- Mapa świata ---------- */
+.map-modal{width:min(640px,100%)}
+.map-wrap{margin:14px 0;max-height:60vh;overflow:auto;border:2px solid #8f7c5b;background:#0b100d;display:grid;place-items:center}
+.map-canvas{display:block;width:100%;max-width:520px;aspect-ratio:1;image-rendering:pixelated}
+.map-open{position:absolute;z-index:7;right:9px;bottom:52px;display:inline-flex;align-items:center;gap:6px;padding:9px 12px;border:2px solid #d6bd80;border-radius:3px;background:linear-gradient(#5a4a30,#2f291e);color:#ffeec4;font:800 9px Manrope;letter-spacing:.9px;box-shadow:0 3px 10px #0009}
+.map-open:hover{filter:brightness(1.22)}
+@media(max-width:650px){.map-open{right:9px;bottom:50px;padding:7px 9px;font-size:7px}}
+
