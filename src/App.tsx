@@ -88,8 +88,8 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
   const riverX=24+Math.round(Math.sin(y*.12)*3);
   if(Math.abs(x-riverX)<2)return 'water';
   if(Math.abs(x-riverX)===2)return 'bank';
-  if((x>7&&x<17&&y>7&&y<15)||Math.abs(y-19)<1&&x>10&&x<33)return 'path';
   if(x>9&&x<15&&y>9&&y<13)return 'village';
+  if((x>7&&x<17&&y>7&&y<15)||Math.abs(y-19)<1&&x>10&&x<33)return 'path';
   if(hash(x,y)>.965)return 'flower';
   return 'grass';
  };
@@ -182,12 +182,3 @@ function App(){
  </div>;
 }
 export default App;
-
-/* Stardew-like top-down pixel RPG scene */
-.rpg2d-shell{border-color:#796342;background:#1e2119;box-shadow:0 16px 42px #0008}
-.rpg2d-scene{background:#719857}
-.rpg2d-canvas{image-rendering:pixelated;cursor:crosshair;touch-action:none}
-.rpg2d-shell:fullscreen{width:100vw;height:100vh;border:0;border-radius:0;display:flex;flex-direction:column;background:#171c18}
-.rpg2d-shell:fullscreen .rpg2d-scene{flex:1;min-height:0}
-.rpg2d-shell:fullscreen .rpg2d-canvas{width:100%;height:100%;aspect-ratio:auto;object-fit:contain}
-@media(max-width:650px){.rpg2d-canvas{min-height:300px;aspect-ratio:4/3}.rpg2d-scene .scene-help{font-size:7px;max-width:145px;text-align:right}.rpg2d-shell .joystick-area{width:96px;height:96px;left:12px;bottom:12px}.rpg2d-shell .joy-ring{width:64px;height:64px}}
