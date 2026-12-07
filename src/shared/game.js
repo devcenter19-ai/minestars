@@ -8,12 +8,19 @@ export function biome(x, y) {
   return 'plains';
 }
 const inMount = (x, y) => x >= 44 && x <= 90 && y >= 6 && y <= 50;
+export const STRUCTS = [
+  { t: 'house', x: 10, y: 8, w: 4, h: 4 }, { t: 'house', x: 20, y: 25, w: 3, h: 3 },
+  { t: 'stall', x: 8, y: 10, w: 2, h: 2 }, { t: 'stall', x: 14, y: 9, w: 2, h: 2 },
+  { t: 'torch', x: 10, y: 12, w: 1, h: 1 }, { t: 'torch', x: 13, y: 12, w: 1, h: 1 },
+  { t: 'farm', x: 17, y: 9, w: 3, h: 3 },
+];
+export const isRiver = (x, y) => Math.abs(x - (24 + Math.round(Math.sin(y * .12) * 3))) <= 2;
 export function tileAt(x, y) {
   if (Math.abs(y - 19) < 1 && x > 10 && x < 44) return 'path'; // droga + most do kopalni
   const rx = 24 + Math.round(Math.sin(y * .12) * 3);
   if (Math.abs(x - rx) < 2) return 'water';
   if (Math.abs(x - rx) === 2) return 'bank';
-  if ((x >= 10 && x <= 13 && y >= 8 && y <= 11) || (x >= 20 && x <= 22 && y >= 25 && y <= 27)) return 'house';
+  for (const s of STRUCTS) if (x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h) return s.t === 'farm' ? 'farm' : 'house';
   if (x > 7 && x < 17 && y > 7 && y < 15) return 'path';
   if (inMount(x, y)) return 'cave';
   if (biome(x, y) === 'desert') return 'sand';
@@ -35,9 +42,9 @@ export function resourceAt(x, y) {
   return null;
 }
 export const NPCS = [
-  { id: 'mayor', name: 'Burmistrz Alfred', x: 11, y: 13, color: '#6b4c9a', say: 'Witaj, wędrowcze! Nasza wioska potrzebuje pomocnej ręki.' },
-  { id: 'smith', name: 'Kowal Brom', x: 15, y: 13, color: '#8a4b2d', say: 'Dobra stal wymaga dobrego kamienia i żelaza.' },
-  { id: 'miner', name: 'Górnik Gruby', x: 42, y: 19, color: '#c9a227', say: 'Kopalnia na wschodzie kryje skarby. Im głębiej, tym lepsze rudy.' },
+  { id: 'mayor', name: 'Burmistrz Alfred', x: 11, y: 13, color: '#6b3fa0', say: 'Witaj, wędrowcze! Nasza wioska potrzebuje pomocnej ręki.' },
+  { id: 'smith', name: 'Kowal Brom', x: 15, y: 13, color: '#5a4632', apron: '#1f1f1f', say: 'Dobra stal wymaga dobrego kamienia i żelaza.' },
+  { id: 'miner', name: 'Górnik Gruby', x: 42, y: 19, color: '#8b5a2b', hat: 'helmet', say: 'Kopalnia na wschodzie kryje skarby. Im głębiej, tym lepsze rudy.' },
 ];
 export const ITEMS = {
   'block-dirt': ['Ziemia', 'common'], 'block-stone': ['Kamień', 'common'], 'block-wood': ['Deski dębowe', 'uncommon'],

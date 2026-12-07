@@ -18,7 +18,7 @@ app.use('/api/auth', rateLimit({ windowMs: 15 * 60_000, limit: 20 }));
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120 }));
 
 const asyncRoute = fn => (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next);
-const publicUser = u => ({ id:u.id, email:u.email, minecraftUsername:u.minecraft_username, mcoins:u.mcoins, level:u.level, experience:u.experience, health:u.health, hunger:u.hunger, energy:u.energy, x:u.position_x, y:u.position_y });
+const publicUser = u => ({ id:u.id, email:u.email, minecraftUsername:u.minecraft_username, mcoins:u.mcoins, level:u.level, experience:u.experience, health:u.health, hunger:u.hunger, energy:u.energy, x:Number(u.position_x)||0, y:Number(u.position_y)||0 });
 function auth(req,res,next) {
   const token=(req.headers.authorization||'').replace(/^Bearer\s+/,'');
   try { req.user=jwt.verify(token,process.env.JWT_SECRET); next(); }
@@ -89,7 +89,7 @@ app.use('/api/game', (req,res,next)=>{ worldReady.then(()=>next()).catch(next); 
 
 const grant=(c,uid,key,qty)=>{const [n,r]=ITEMS[key]||[key,'common'];return c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE quantity=quantity+?',[uid,key,n,r,qty,qty]);};
 const addXp=(c,uid,xp)=>c.execute('UPDATE users SET experience=experience+?, level=1+FLOOR(experience/100) WHERE id=?',[xp,uid]);
-const lastMine=new Map();
+const lastMine=new Map(), posCache=new Map();
 app.get('/api/game/world',auth,asyncRoute(async(req,res)=>{
   const [blocks]=await pool.execute('SELECT x,y,block_key AS blockKey FROM world_blocks WHERE user_id=?',[req.user.sub]);
   const [removed]=await pool.execute('SELECT x,y FROM world_removed WHERE user_id=?',[req.user.sub]);
@@ -102,8 +102,12 @@ app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
   const c=await pool.getConnection();
   try {
     await c.beginTransaction();
-    const [pos]=await c.execute('SELECT position_x,position_y FROM users WHERE id=?',[req.user.sub]);
-    if(!pos[0]||Math.abs(x-pos[0].position_x)+Math.abs(y-pos[0].position_y)>8){await c.rollback();return res.status(400).json({error:'Za daleko.'});}
+    const px=Number(req.body.px),py=Number(req.body.py);
+    if(!Number.isFinite(px)||!Number.isFinite(py)){await c.rollback();return res.status(400).json({error:'Brak pozycji.'});}
+    const prev=posCache.get(req.user.sub);
+    if(prev&&Math.abs(px-prev.x)+Math.abs(py-prev.y)>6+(now-prev.t)/1000*9){await c.rollback();return res.status(400).json({error:'Zbyt szybki ruch.'});}
+    if(Math.abs(x-px)+Math.abs(y-py)>6){await c.rollback();return res.status(400).json({error:'Za daleko.'});}
+    posCache.set(req.user.sub,{x:px,y:py,t:now});
     const [existing]=await c.execute('SELECT block_key FROM world_blocks WHERE user_id=? AND x=? AND y=? FOR UPDATE',[req.user.sub,x,y]);
     let key,qty=1,name;
     if(existing[0]){ key=existing[0].block_key; await c.execute('DELETE FROM world_blocks WHERE user_id=? AND x=? AND y=?',[req.user.sub,x,y]); }

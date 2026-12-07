@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { drawScene } from './draw.js';
 import { NPCS, QUESTS, RECIPES, ITEMS, SIZE, tileAt, resourceAt, hash, matchRecipe } from './shared/game.js';
 import { SkinViewer, IdleAnimation } from 'skinview3d';
 import { Activity, Apple, Backpack, Check, ChevronRight, Coins, Compass, Crown, Gem, Heart, Home, LockKeyhole, LogOut, Mail, Map, Package, Pickaxe, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, Maximize2, Minimize2, ArrowUp, ArrowRight, HardHat, Shirt, Sword, Footprints } from 'lucide-react';
@@ -113,18 +114,22 @@ function NpcDialog({npc,inventory,done,onTurn,onClose}:{npc:typeof NPCS[number];
   {note&&<div className="inv-note">{note}</div>}
  </div></div>;
 }
+const SPAWN={x:12,y:14};
+function startPos(u:{x:number;y:number}){const x=Number(u.x),y=Number(u.y);if(!Number.isFinite(x)||!Number.isFinite(y)||x<2||y<2||x>SIZE-3||y>SIZE-3)return {...SPAWN};const t=tileAt(Math.round(x),Math.round(y));return t==='water'||t==='bank'||t==='house'?{...SPAWN}:{x,y}}
 function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;inventory:Item[];onMove:(x:number,y:number)=>void;onRefresh:()=>void}){
- const canvas=useRef<HTMLCanvasElement>(null),pos=useRef({x:user.x,y:user.y}),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>({}),direction=useRef({x:0,y:1});
- const [coords,setCoords]=useState({x:user.x,y:user.y}),[blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]);
+ const canvas=useRef<HTMLCanvasElement>(null),pos=useRef(startPos(user)),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>({}),direction=useRef({x:0,y:1});
+ const [coords,setCoords]=useState(startPos(user)),[blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]);
  const [selected,setSelected]=useState(0),[bagOpen,setBagOpen]=useState(false);
  const [target,setTarget]=useState<{x:number;y:number}|null>(null),[hint,setHint]=useState(''),[joyVisual,setJoyVisual]=useState({x:0,y:0}),[fullscreen,setFullscreen]=useState(false);
  const [hotbar,setHotbar]=useState<(string|null)[]>(()=>{try{return JSON.parse(localStorage.getItem('ms_hotbar')||'null')||['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}catch{return ['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}});
  const lastSave=useRef(0),lastHud=useRef(0),pointer=useRef<{point:{x:number;y:number};timer:number|null;mined:boolean}|null>(null);
- useEffect(()=>{pos.current={x:user.x,y:user.y};setCoords({x:user.x,y:user.y})},[user.x,user.y]);
+ useEffect(()=>{pos.current=startPos(user);setCoords(startPos(user))},[user.x,user.y]);
  useEffect(()=>{api<{blocks:WorldBlock[];removed:{x:number;y:number}[]}>('/game/world',token).then(d=>{setBlocks(d.blocks);setRemoved(d.removed)}).catch(()=>{})},[token]);
  useEffect(()=>{localStorage.setItem('ms_hotbar',JSON.stringify(hotbar))},[hotbar]);
  const [done,setDone]=useState<string[]>([]),[recipes,setRecipes]=useState<string[]>([]),[npc,setNpc]=useState<typeof NPCS[number]|null>(null);
  useEffect(()=>{api<{done:string[];recipes:string[]}>('/game/progress',token).then(d=>{setDone(d.done);setRecipes(d.recipes)}).catch(()=>{})},[token]);
+ const marksRef=useRef<Record<string,boolean>>({});
+ useEffect(()=>{marksRef.current=Object.fromEntries(NPCS.map(n=>[n.id,QUESTS.some(q=>q.npc===n.id&&!done.includes(q.key)&&(!q.after||done.includes(q.after)))]))},[done]);
  const craft=async(ing:Record<string,number>)=>{try{const r=await api<any>('/game/craft',token,{method:'POST',body:JSON.stringify({ingredients:ing})});if(r.discovered)setRecipes(v=>[...v,r.recipe]);onRefresh();return r.discovered?'Odkryto recepturę: '+r.name+'! (+25 XP)':'Wytworzono: '+r.name}catch(e){return (e as Error).message}};
  const turnIn=async(key:string)=>{try{const r=await api<any>('/game/quest/turnin',token,{method:'POST',body:JSON.stringify({key})});setDone(v=>[...v,key]);setRecipes(v=>[...new Set([...v,...r.reward.recipes])]);onRefresh();return 'Zadanie ukończone! +'+r.reward.xp+' XP, +'+r.reward.mcoins+' MCOIN'+(r.reward.recipes.length?' i nowa receptura!':'')}catch(e){return (e as Error).message}};
  const count=(key:string|null)=>key?inventory.find(i=>i.itemKey===key)?.quantity||0:0;
@@ -133,8 +138,8 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  const remSet=useMemo(()=>new Set(removed.map(b=>b.x+','+b.y)),[removed]);
  const resAt=(x:number,y:number)=>remSet.has(x+','+y)?null:resourceAt(x,y);
  const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||t==='house'||!!resAt(x,y)||NPCS.some(n=>n.x===x&&n.y===y)};
- const cellAt=(clientX:number,clientY:number)=>{const c=canvas.current;if(!c)return null;const r=c.getBoundingClientRect(),sx=(clientX-r.left)*c.width/r.width,sy=(clientY-r.top)*c.height/r.height,camX=pos.current.x*32-c.width/2,camY=pos.current.y*32-c.height/2;return{x:Math.floor((sx+camX)/32),y:Math.floor((sy+camY)/32)}};
- const doMine=async(p:{x:number;y:number})=>{try{const r=await api<{name:string;qty:number}>('/game/world/mine',token,{method:'POST',body:JSON.stringify(p)});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('+'+r.qty+' '+r.name)}catch(e){setHint((e as Error).message)}};
+ const cellAt=(clientX:number,clientY:number)=>{const c=canvas.current;if(!c)return null;const r=c.getBoundingClientRect(),sx=(clientX-r.left)*c.width/r.width,sy=(clientY-r.top)*c.height/r.height,camX=(pos.current.x+.5)*32-c.width/2,camY=(pos.current.y+.5)*32-c.height/2;return{x:Math.floor((sx+camX)/32),y:Math.floor((sy+camY)/32)}};
+ const doMine=async(p:{x:number;y:number})=>{try{const r=await api<{name:string;qty:number}>('/game/world/mine',token,{method:'POST',body:JSON.stringify({...p,px:pos.current.x,py:pos.current.y})});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('+'+r.qty+' '+r.name)}catch(e){setHint((e as Error).message)}};
  const doPlace=async(p:{x:number;y:number})=>{if(!selectedKey){setHint('Wybierz blok na pasku podręcznym');return}if(blocked(p.x,p.y)){setHint('Nie można budować na tym polu');return}if(!count(selectedKey)){setHint('Nie masz już tego bloku');return}if(blocks.some(b=>b.x===p.x&&b.y===p.y)){setHint('To miejsce jest zajęte');return}try{await api('/game/world/place',token,{method:'POST',body:JSON.stringify({...p,itemKey:selectedKey})});setBlocks(v=>[...v,{...p,blockKey:selectedKey}]);onRefresh();setHint('Postawiono: '+name(selectedKey))}catch(e){setHint((e as Error).message)}};
  const onWorldDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(bagOpen)return;const p=cellAt(e.clientX,e.clientY);if(!p)return;pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},420),mined:false};setTarget(p);e.currentTarget.setPointerCapture(e.pointerId)};
  const onWorldUp=()=>{const p=pointer.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(!p.mined){const n=NPCS.find(n=>n.x===p.point.x&&n.y===p.point.y);if(n){Math.abs(n.x-pos.current.x)+Math.abs(n.y-pos.current.y)>5?setHint('Podejdź bliżej: '+n.name):setNpc(n)}else doPlace(p.point)}pointer.current=null};
@@ -147,40 +152,12 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  useEffect(()=>{
   const c=canvas.current,ctx=c?.getContext('2d');if(!c||!ctx)return;let raf=0,last=0;
   const frame=(time:number)=>{
-   const dt=Math.min((time-last)/16.67,2);last=time;
+   const dt=Math.min((time-last)/16.67,2);last=time;if(!Number.isFinite(pos.current.x)||!Number.isFinite(pos.current.y))pos.current={...SPAWN};
    const k=keys.current,j=joy.current;let dx=j.x+(k.d||k.arrowright?1:0)-(k.a||k.arrowleft?1:0),dy=j.y+(k.s||k.arrowdown?1:0)-(k.w||k.arrowup?1:0),len=Math.hypot(dx,dy);
    if(len>1){dx/=len;dy/=len}
    if(len>.08){const nx=pos.current.x+dx*.075*dt,ny=pos.current.y+dy*.075*dt;if(!blocked(Math.round(nx),Math.round(pos.current.y)))pos.current.x=Math.max(2,Math.min(SIZE-3,nx));if(!blocked(Math.round(pos.current.x),Math.round(ny)))pos.current.y=Math.max(2,Math.min(SIZE-3,ny));direction.current=Math.abs(dx)>Math.abs(dy)?{x:Math.sign(dx),y:0}:{x:0,y:Math.sign(dy)}}
    const px=pos.current.x,py=pos.current.y,camX=px*32-c.width/2,camY=py*32-c.height/2,minX=Math.floor(camX/32)-1,minY=Math.floor(camY/32)-1;
-   ctx.clearRect(0,0,c.width,c.height);ctx.imageSmoothingEnabled=false;
-   for(let gy=0;gy<Math.ceil(c.height/32)+2;gy++)for(let gx=0;gx<Math.ceil(c.width/32)+2;gx++){
-    const wx=minX+gx,wy=minY+gy,sx=gx*32-(camX%32),sy=gy*32-(camY%32),tile=tileAt(wx,wy),v=hash(wx,wy);
-    if(tile==='water'){ctx.fillStyle=v>.5?'#397f91':'#347587';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#78bdba88';ctx.fillRect(sx+5+(v*13),sy+8,9,2);ctx.fillRect(sx+18,sy+23,7,2)}
-    else if(tile==='bank'){ctx.fillStyle='#b9a36e';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#d2bd85';ctx.fillRect(sx+4,sy+5,4,3)}
-    else if(tile==='sand'){ctx.fillStyle=v>.5?'#dcc98a':'#d4c07f';ctx.fillRect(sx,sy,33,33);if(v>.8){ctx.fillStyle='#c4ae6c';ctx.fillRect(sx+9,sy+12,4,3)}}
-    else if(tile==='cave'){ctx.fillStyle=v>.5?'#4a4a4e':'#434347';ctx.fillRect(sx,sy,33,33)}
-    else if(tile==='path'){ctx.fillStyle=v>.5?'#b99b68':'#ad8e5e';ctx.fillRect(sx,sy,33,33);if(v>.55){ctx.fillStyle='#d0b47c';ctx.fillRect(sx+8,sy+10,3,3);ctx.fillRect(sx+22,sy+24,4,3)}}
-    else {ctx.fillStyle=v>.5?'#719b58':'#6d9554';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#8eb66a';ctx.fillRect(sx+((v*19)|0),sy+((v*23)|0),3,2);if(tile==='flower'){ctx.fillStyle=v>.5?'#f0d47a':'#e9a6b0';ctx.fillRect(sx+13,sy+11,5,5);ctx.fillStyle='#e7d8a0';ctx.fillRect(sx+14,sy+12,3,3)}}
-    const rs=resAt(wx,wy);if(rs&&rs!=='tree'){ctx.fillStyle='#85858a';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#64646a';ctx.fillRect(sx+3,sy+4,10,8);ctx.fillRect(sx+18,sy+17,10,9);const oc:Record<string,string>={coal_ore:'#1d1d1f',iron_ore:'#d8a883',gold_ore:'#f3d34a',diamond_ore:'#4de3e0'}[rs];if(oc){ctx.fillStyle=oc;ctx.fillRect(sx+6,sy+16,7,7);ctx.fillRect(sx+20,sy+6,7,7);ctx.fillRect(sx+14,sy+23,6,6)}}
-    if(rs==='tree'){ctx.fillStyle='#503d2c';ctx.fillRect(sx+13,sy+15,8,15);ctx.fillStyle='#315b3b';ctx.fillRect(sx+4,sy+3,24,20);ctx.fillStyle='#477c48';ctx.fillRect(sx+7,sy,18,18);ctx.fillStyle='#6b9b52';ctx.fillRect(sx+10,sy+4,7,5);ctx.fillStyle='#253f30';ctx.fillRect(sx+4,sy+18,5,4)}
-    if(tile==='village'){ctx.fillStyle='#a88b58';ctx.fillRect(sx,sy,33,33);ctx.fillStyle='#d0b37a';ctx.fillRect(sx+4,sy+5,25,24)}
-   }
-   blocks.forEach(b=>{const sx=b.x*32-camX,sy=b.y*32-camY;if(sx<-40||sy<-40||sx>c.width+40||sy>c.height+40)return;ctx.fillStyle=b.blockKey==='block-stone'?'#929b9b':b.blockKey==='block-wood'?'#986c43':'#9a7048';ctx.fillRect(sx+2,sy+2,28,28);ctx.strokeStyle='#403b30';ctx.strokeRect(sx+2,sy+2,28,28);ctx.fillStyle='#ffffff22';ctx.fillRect(sx+4,sy+4,24,3)});
-   // Small village buildings are drawn above the ground, with roofs and doors.
-   const drawHouse=(x:number,y:number,w:number,h:number,roof:string)=>{const sx=x*32-camX,sy=y*32-camY;if(sx>c.width||sy>c.height||sx+w*32<0||sy+h*32<0)return;ctx.fillStyle='#d7c49a';ctx.fillRect(sx+4,sy+12,w*32-8,h*32-10);ctx.fillStyle=roof;ctx.fillRect(sx,sy,w*32,18);ctx.fillStyle='#6a4934';ctx.fillRect(sx+w*16-7,sy+h*32-17,14,19);ctx.fillStyle='#9ac5ca';ctx.fillRect(sx+12,sy+25,9,9);ctx.fillRect(sx+w*32-23,sy+25,9,9)};
-   drawHouse(10,8,4,4,'#a94f3f');drawHouse(20,25,3,3,'#80604a');
-   NPCS.forEach(n=>{const sx=n.x*32-camX,sy=n.y*32-camY;if(sx<-40||sy<-40||sx>c.width+40||sy>c.height+40)return;ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(sx+16,sy+29,10,5,0,0,7);ctx.fill();ctx.fillStyle='#6b4a2e';ctx.fillRect(sx+9,sy+1,14,11);ctx.fillStyle='#e0b48a';ctx.fillRect(sx+11,sy+5,10,9);ctx.fillStyle=n.color;ctx.fillRect(sx+8,sy+14,16,14);ctx.fillStyle='#fff';ctx.font='bold 9px sans-serif';ctx.textAlign='center';ctx.shadowColor='#000';ctx.shadowBlur=3;ctx.fillText(n.name,sx+16,sy-4);ctx.fillStyle='#ffd84a';ctx.fillText('!',sx+16,sy-14);ctx.shadowBlur=0});
-   if(target){const sx=target.x*32-camX,sy=target.y*32-camY;ctx.strokeStyle='#f6e5a0';ctx.lineWidth=2;ctx.strokeRect(sx+2,sy+2,28,28)}
-   const cx=c.width/2,cy=c.height/2,walking=len>.08,step=walking?Math.sin(time*.018)*3:0;
-   // Pixel-art adventurer viewed from above: hair, face, tunic, arms and moving boots.
-   ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(cx,cy+12,11,6,0,0,Math.PI*2);ctx.fill();
-   ctx.fillStyle='#4b3024';ctx.fillRect(cx-8,cy-12,16,14);ctx.fillRect(cx-7,cy-18,14,8);
-   ctx.fillStyle='#e8b88b';ctx.fillRect(cx-6,cy-10,12,10);
-   ctx.fillStyle='#344f83';ctx.fillRect(cx-8,cy,16,13);
-   ctx.fillStyle='#e0b07f';ctx.fillRect(cx-12,cy+1,4,9);ctx.fillRect(cx+8,cy+1,4,9);
-   ctx.fillStyle='#46362e';ctx.fillRect(cx-7,cy+11+step,5,7);ctx.fillRect(cx+2,cy+11-step,5,7);
-   ctx.fillStyle='#fff';ctx.fillRect(cx-4,cy-6,2,2);ctx.fillRect(cx+2,cy-6,2,2);
-   ctx.fillStyle='#fff';ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.shadowColor='#000';ctx.shadowBlur=3;ctx.fillText(user.minecraftUsername||'Wędrowiec',cx,cy-25);ctx.shadowBlur=0;
+   drawScene(ctx,c,{camX,camY,time,remSet,blocks,target,walking:len>.08,dir:direction.current,name:user.minecraftUsername||'Wędrowiec',marks:marksRef.current,px,py,skin:skinImage(user.minecraftUsername||'Steve')});
    if(time-lastHud.current>450){setCoords({x:Math.round(px),y:Math.round(py)});lastHud.current=time}
    if(len>.08&&time-lastSave.current>1300){onMove(Math.round(px),Math.round(py));lastSave.current=time}
    raf=requestAnimationFrame(frame);
@@ -202,8 +179,11 @@ function App(){
  useEffect(()=>{if(!token){setLoading(false);return}api('/game/overview',token).then(setData).catch(()=>{localStorage.removeItem('ms_token');setToken('')}).finally(()=>setLoading(false))},[token]);
  const flash=(s:string)=>{setToast(s);window.setTimeout(()=>setToast(''),2800)};
  const login=(t:string)=>{localStorage.setItem('ms_token',t);setToken(t);setLoading(true)};
- const logout=()=>{localStorage.removeItem('ms_token');setToken('');setData(null)};
- const move=useCallback((x:number,y:number)=>{if(!token)return;api('/game/position',token,{method:'PUT',body:JSON.stringify({x,y})}).catch(()=>{})},[token]);
+ const logout=()=>{flushPos();localStorage.removeItem('ms_token');setToken('');setData(null)};
+ const lastPos=useRef<{x:number;y:number}|null>(null);
+ const move=useCallback((x:number,y:number)=>{lastPos.current={x,y}},[]);
+ const flushPos=useCallback(()=>{const p=lastPos.current;if(!p||!token)return;lastPos.current=null;fetch(API+'/api/game/position',{method:'PUT',keepalive:true,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(p)}).catch(()=>{})},[token]);
+ useEffect(()=>{if(!token)return;const id=window.setInterval(flushPos,5*60_000),hide=()=>{if(document.visibilityState==='hidden')flushPos()};window.addEventListener('pagehide',flushPos);document.addEventListener('visibilitychange',hide);return()=>{clearInterval(id);window.removeEventListener('pagehide',flushPos);document.removeEventListener('visibilitychange',hide);flushPos()}},[token,flushPos]);
  const claim=async(q:Quest)=>{try{const r=await api<{reward:number}>('/quests/'+q.id+'/claim',token,{method:'POST'});await refresh(token);flash('Odebrano '+r.reward+' MCOIN!')}catch(e){flash((e as Error).message)}};
  const buy=async(p:Product)=>{try{const r=await api<{message:string}>('/shop/'+p.id+'/buy',token,{method:'POST'});await refresh(token);flash(r.message)}catch(e){flash((e as Error).message)}};
  const link=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{const r=await api<{minecraftUsername:string}>('/link/minecraft',token,{method:'POST',body:JSON.stringify({code})});await refresh(token);setLinkOpen(false);setCode('');flash('Połączono: '+r.minecraftUsername)}catch(e){flash((e as Error).message)}finally{setBusy(false)}};
