@@ -1,0 +1,16 @@
+database:
+  host: 54.38.50.59
+  port: 3306
+  name: www15241_minestars
+  username: www15241_minestars
+  password: WtvbGdL4gWrUPdaq36Ht
+  pool-size: 5
+
+codes:
+  length: 8
+  validity-minutes: 15
+
+motd:
+  enabled: true
+  line1: '&a&lMineStars &8» &fTwoja przygoda zaczyna się tutaj!'
+  line2: '&7Wejdź na serwer i wpisz &e/zajmij &7aby połączyć konto.'

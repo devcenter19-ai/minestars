@@ -1,0 +1,14 @@
+name: MineStarsZajmij
+version: 1.0.0
+main: pl.minestars.zajmij.ZajmijPlugin
+api-version: '1.19'
+author: MineStars
+commands:
+  zajmij:
+    description: Generuje kod do połączenia konta Minecraft z aplikacją.
+    usage: /zajmij
+    permission: minestars.zajmij
+permissions:
+  minestars.zajmij:
+    description: Pozwala wygenerować kod połączenia.
+    default: true
