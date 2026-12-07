@@ -13,6 +13,7 @@ export const STRUCTS = [
   { t: 'stall', x: 8, y: 10, w: 2, h: 2 }, { t: 'stall', x: 14, y: 9, w: 2, h: 2 },
   { t: 'torch', x: 10, y: 12, w: 1, h: 1 }, { t: 'torch', x: 13, y: 12, w: 1, h: 1 },
   { t: 'farm', x: 17, y: 9, w: 3, h: 3 },
+  { t: 'hay', x: 20, y: 10, w: 1, h: 1 }, { t: 'hay', x: 20, y: 11, w: 1, h: 1 }, // dekoracja przy farmie
 ];
 export const isRiver = (x, y) => Math.abs(x - (24 + Math.round(Math.sin(y * .12) * 3))) <= 2;
 export function tileAt(x, y) {
