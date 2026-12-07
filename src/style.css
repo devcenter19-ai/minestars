@@ -138,3 +138,61 @@ button.inv-slot:hover{border-color:#e0c47e;background:#3a372d}
 .npc-q{padding:10px;margin-bottom:8px;background:#d7caa9;border:1px solid #8f7c5b}.npc-q.done{opacity:.55}
 .npc-q b{font:800 13px Manrope}.npc-q p{font-size:11px;margin:5px 0}.npc-q ul{margin:4px 0;padding-left:16px;font-size:11px}.npc-q li.ok{color:#2f6b24;font-weight:700}
 .npc-rew{font-size:10px;color:#6b4c14;margin:6px 0}.npc-done{font-size:10px;color:#2f6b24}.inv-close:disabled{opacity:.4}
+
+/* ---------- Kopalnia / walka / skrzynie / wnętrza ---------- */
+.mc-hud-bars span{display:inline-flex;align-items:center;gap:3px}
+.mc-hud-bars .mine-tag{color:#ffcf7a;font-weight:900;letter-spacing:.5px}
+.context-actions{position:absolute;z-index:6;left:50%;bottom:14px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+.context-button{pointer-events:auto;display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border:2px solid #d6bd80;border-radius:3px;background:linear-gradient(#5a4a30,#2f291e);color:#ffeec4;font:800 9px Manrope;letter-spacing:.9px;box-shadow:0 3px 10px #0009;text-shadow:1px 1px #0008;white-space:nowrap}
+.context-button:hover{filter:brightness(1.22);transform:translateY(-1px)}
+.context-button.chest{border-color:#e8c760;background:linear-gradient(#6b5322,#3a2c12)}
+
+.loot-modal{width:min(440px,100%)}
+.loot-list{display:grid;gap:7px;margin:14px 0}
+.loot-line{display:flex;align-items:center;gap:10px;padding:8px 10px;background:#d8cbaa;border:1px solid #8f7c5b}
+.loot-line b{flex:1;font:800 12px Manrope;color:#2b2217}
+.loot-line span{font:800 12px monospace;color:#4a3b27}
+.loot-bonus{display:flex;gap:14px;padding:8px 10px;background:#3b2f1d;border:1px solid #9c8050;color:#ffe9b3;font:800 10px Manrope}
+.loot-bonus span{display:inline-flex;align-items:center;gap:5px}
+.loot-empty{font-size:11px;color:#54452f;margin:9px 0}
+
+.interior-bg{background:radial-gradient(circle at 50% 40%,#16130de8,#050504f2)}
+.interior{width:min(660px,100%);max-height:92vh;overflow:auto;padding:16px;background:#c7b999;border:3px solid #7a5f36;border-radius:3px;box-shadow:0 0 0 2px #17140f,0 20px 70px #000b;color:#2b2217}
+.interior-room{position:relative;height:270px;margin:14px 0;overflow:hidden;border:3px solid #4a351d;box-shadow:inset 0 0 0 2px #17140f;background:#3a2b1c}
+.room-floor{position:absolute;inset:52% 0 0;background:repeating-linear-gradient(90deg,#6b4a2a 0 46px,#5c3f24 46px 50px),repeating-linear-gradient(#7a5530,#7a5530 46px,#6b4a2a 46px 50px);box-shadow:inset 0 12px 22px #0007}
+.room-wall{position:absolute;inset:0 0 48% 0;background:repeating-linear-gradient(90deg,#8a6a42 0 34px,#7c5c36 34px 38px),repeating-linear-gradient(#8a6a42,#8a6a42 34px,#7c5c36 34px 38px);box-shadow:inset 0 -14px 20px #0006}
+.interior-room.stone .room-wall{background:repeating-linear-gradient(90deg,#77777d 0 40px,#68686e 40px 44px),repeating-linear-gradient(#77777d,#77777d 26px,#63636a 26px 30px)}
+.interior-room.stone .room-floor{background:repeating-linear-gradient(90deg,#4a4a50 0 44px,#3f3f45 44px 48px),repeating-linear-gradient(#55555b,#55555b 44px,#43434a 44px 48px)}
+.room-window{position:absolute;left:50%;top:22px;transform:translateX(-50%);width:120px;height:58px;display:flex;border:6px solid #4a351d;background:linear-gradient(#9fd8ff,#5a8fd0);box-shadow:inset 0 0 18px #fff8}
+.room-window i{flex:1;border-right:3px solid #4a351d}.room-window i:last-child{border:0}
+.room-torch{position:absolute;left:26px;top:26px;width:30px;height:30px;display:grid;place-items:center;color:#ffcf5a;background:#6a4624;border:3px solid #3a2612;box-shadow:0 0 26px 12px #ffb43a55;border-radius:50%}
+.room-shelf{position:absolute;right:20px;top:30px;width:104px;height:16px;display:flex;gap:5px;padding:2px 4px;background:#4a351d;border:2px solid #2c1f10}
+.room-shelf i{flex:1;background:#b78245;box-shadow:inset 0 3px #d9a55e}
+.room-npc{position:absolute;left:22px;bottom:18px;display:flex;align-items:center;gap:8px;padding:7px 10px;border:2px solid #8a6a3a;background:#2c2a24e8;color:#f3e6c6;text-align:left;box-shadow:0 3px 8px #0007}
+.room-npc:hover{border-color:#ffe08a}
+.room-npc-head{width:34px;height:34px;display:grid;place-items:center;background:#5f9045;border:2px solid #8a6a3a;font:800 17px monospace;color:#fff;text-shadow:1px 1px #000}
+.room-npc b{display:block;font:800 11px Manrope}.room-npc small{font:700 7px Manrope;letter-spacing:1px;color:#a7d56d}
+.room-chests{position:absolute;right:22px;bottom:18px;display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap;justify-content:flex-end;max-width:60%}
+.room-chest{display:flex;flex-direction:column;align-items:center;gap:5px;padding:0;background:none;border:0;color:#f3e6c6;font:700 7px Manrope;letter-spacing:.4px}
+.room-chest i{width:48px;height:40px;background:linear-gradient(#a97434,#8a5a2a 45%,#6b451f 46%);border:3px solid #241608;box-shadow:inset 0 5px #c08a44,inset 0 -6px #5a3a16;position:relative}
+.room-chest i::after{content:'';position:absolute;left:50%;top:12px;transform:translateX(-50%);width:9px;height:12px;background:#e8c860;border:2px solid #6a4a16}
+.room-chest:hover i{filter:brightness(1.18)}
+.room-chest.open i{filter:grayscale(.7) brightness(.7)}
+.room-chest.open i::after{content:''}
+.room-chest span{max-width:110px;text-align:center;color:#fff1c9;text-shadow:1px 1px #000;opacity:.8}
+.room-chest:disabled{opacity:.55;cursor:default}
+.interior-desc{margin:10px 0;padding:9px 11px;background:#d8cbaa;border:1px solid #8f7c5b;font-size:11px;color:#4a3b27}
+
+.death-overlay{position:fixed;inset:0;z-index:45;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:radial-gradient(circle,#6b0d0dcc,#0d0303f5);color:#ffd9d9;text-align:center;animation:deathIn .35s ease-out}
+.death-overlay svg{color:#ffb3b3;filter:drop-shadow(0 0 18px #ff3a3a88)}
+.death-overlay h2{margin:0;font:900 34px Manrope;letter-spacing:6px;text-shadow:0 3px 0 #4a0000,0 0 24px #ff3a3a88}
+.death-overlay p{font-size:11px;color:#ffbdbd;letter-spacing:1px}
+@keyframes deathIn{from{opacity:0}to{opacity:1}}
+
+@media(max-width:650px){
+ .context-actions{bottom:8px;max-width:60%}
+ .context-button{padding:7px 9px;font-size:7px}
+ .interior-room{height:230px}
+ .mc-hud-bars{max-width:150px}
+}
+

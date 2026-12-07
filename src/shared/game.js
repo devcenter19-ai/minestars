@@ -1,34 +1,211 @@
 // Wspólne dane i generator świata (używane przez frontend i backend).
 export const SIZE = 250;
+export const MAX_STACK = 64;
+export const CHEST_SLOTS = 27;
+
 export const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
+const inMount = (x, y) => x >= 44 && x <= 90 && y >= 6 && y <= 50;
+
+/* ---------- Biomy ---------- */
+// Klimat liczony z kilku niskoczęstotliwościowych fal – tanio i deterministycznie.
+export function climate(x, y) {
+  const temp = Math.sin(x * .028 + 1.1) + Math.cos(y * .023 - .6) + Math.sin((x + y) * .015 + .4) * .8;
+  const moist = Math.cos(x * .021 - .8) + Math.sin(y * .026 + 2.1) + Math.cos((x - y) * .012 - .9) * .8;
+  return { temp, moist };
+}
 export function biome(x, y) {
-  const d = Math.hypot(x - 12, y - 12), v = Math.sin(x * .05 + 1) + Math.cos(y * .045 - .5) + Math.sin((x - y) * .03);
-  if (d > 70 && v > .9) return 'desert';
-  if (d > 20 && v < -.2) return 'forest';
+  if (inMount(x, y)) return 'mountains';
+  const rx = 24 + Math.round(Math.sin(y * .12) * 3);
+  const coast = Math.abs(x - rx);
+  if (coast <= 4) return 'beach';
+  const { temp: t, moist: m } = climate(x, y);
+  // Krainy fabularne mają stałe regiony, żeby wioski zawsze pasowały do otoczenia.
+  if (x > 188 && y > 162 && y < 218) return 'cherry';
+  if (x < 92 && y > 148) return 'snowy';
+  if (x > 118 && x < 192 && y < 82) return 'desert';
+  if (x < 104 && y > 84 && y < 142 && m > .05) return 'swamp';
+  if (t > 1.05 && m < -.25) return 'savanna';
+  if (m > .55 && t < .15) return 'dark_forest';
+  if (m > .15 && t < -.65) return 'snowy';
+  if (m < -.35 && t > .45) return 'desert';
+  if (t < -.1 && m > -.15) return 'forest';
   return 'plains';
 }
-const inMount = (x, y) => x >= 44 && x <= 90 && y >= 6 && y <= 50;
+export const BIOME_NAMES = {
+  plains: ['Zielone Równiny', 'Łagodne łąki i kwiaty'],
+  forest: ['Stary Bór', 'Gęste drzewa i cienie'],
+  dark_forest: ['Mroczny Bór', 'Tu łatwo się zgubić'],
+  desert: ['Pustynne Wydmy', 'Gorący piasek i skały'],
+  savanna: ['Złota Sawanna', 'Wysokie trawy i akacje'],
+  snowy: ['Mroźne Pola', 'Śnieg po horyzont'],
+  swamp: ['Bagienne Moczary', 'Mgła, trzciny i zielona woda'],
+  cherry: ['Wiśniowy Gaj', 'Różowe płatki na wietrze'],
+  beach: ['Rzeczny Brzeg', 'Piasek nad wodą'],
+  mountains: ['Kamienne Góry', 'Jaskinie pełne rud'],
+};
+
+/* ---------- Wioski i miejsca ---------- */
+export const VILLAGES = [
+  { id: 'green', name: 'Zielone Doliny', subtitle: 'Wioska Wędrowców', x: 12, y: 12, r: 26, color: '#a8e879' },
+  { id: 'desert', name: 'Piaskowa Ostoja', subtitle: 'Karawana na pustyni', x: 150, y: 40, r: 22, color: '#f0cf7a' },
+  { id: 'snow', name: 'Mroźna Przystań', subtitle: 'Wioska pod śniegiem', x: 60, y: 180, r: 22, color: '#bfe4ff' },
+  { id: 'cherry', name: 'Wiśniowy Zakątek', subtitle: 'Gaj kwitnącej wiśni', x: 200, y: 190, r: 22, color: '#ffb7d5' },
+  { id: 'swamp', name: 'Bagienna Grota', subtitle: 'Chaty wśród moczar', x: 70, y: 110, r: 20, color: '#9fd47a' },
+];
+export function villageAt(x, y) {
+  let best = null, bd = Infinity;
+  for (const v of VILLAGES) {
+    const d = Math.hypot(x - v.x, y - v.y);
+    if (d <= v.r && d < bd) { bd = d; best = v; }
+  }
+  return best;
+}
+export function zoneInfo(x, y) {
+  if (isMine(Number(x), Number(y))) return { name: 'KOPALNIA GŁĘBIN', subtitle: 'NIEBEZPIECZNE PODZIEMIA', color: '#ffcf7a', mine: true };
+  const v = villageAt(Number(x), Number(y));
+  if (v) return { name: v.name.toUpperCase(), subtitle: v.subtitle.toUpperCase(), color: v.color };
+  const b = biome(x, y), n = BIOME_NAMES[b] || BIOME_NAMES.plains;
+  return { name: n[0].toUpperCase(), subtitle: n[1].toUpperCase(), color: '#a8e879' };
+}
+
 export const STRUCTS = [
-  { t: 'house', x: 10, y: 8, w: 4, h: 4 }, { t: 'house', x: 20, y: 25, w: 3, h: 3 },
+  // Zielone Doliny
+  { t: 'house', id: 'mayor', x: 10, y: 8, w: 4, h: 4 },
+  { t: 'house', id: 'tavern', x: 20, y: 25, w: 3, h: 3 },
+  { t: 'house', id: 'smithy', x: 18, y: 13, w: 4, h: 4 },
+  { t: 'mine', id: 'mine', x: 44, y: 16, w: 4, h: 4 },
   { t: 'stall', x: 8, y: 10, w: 2, h: 2 }, { t: 'stall', x: 14, y: 9, w: 2, h: 2 },
   { t: 'torch', x: 10, y: 12, w: 1, h: 1 }, { t: 'torch', x: 13, y: 12, w: 1, h: 1 },
   { t: 'farm', x: 17, y: 9, w: 3, h: 3 },
-  { t: 'hay', x: 20, y: 10, w: 1, h: 1 }, { t: 'hay', x: 20, y: 11, w: 1, h: 1 }, // dekoracja przy farmie
+  { t: 'hay', x: 20, y: 10, w: 1, h: 1 }, { t: 'hay', x: 20, y: 11, w: 1, h: 1 },
+  // Piaskowa Ostoja
+  { t: 'house', id: 'desert-hall', x: 144, y: 33, w: 6, h: 5 },
+  { t: 'house', id: 'desert-house', x: 155, y: 42, w: 4, h: 4 },
+  { t: 'stall', x: 142, y: 43, w: 2, h: 2 },
+  { t: 'torch', x: 150, y: 31, w: 1, h: 1 }, { t: 'torch', x: 154, y: 38, w: 1, h: 1 },
+  { t: 'hay', x: 158, y: 39, w: 1, h: 1 },
+  // Mroźna Przystań
+  { t: 'house', id: 'snow-lodge', x: 53, y: 171, w: 6, h: 5 },
+  { t: 'house', id: 'snow-house', x: 64, y: 180, w: 4, h: 4 },
+  { t: 'torch', x: 61, y: 169, w: 1, h: 1 }, { t: 'hay', x: 67, y: 177, w: 1, h: 1 },
+  // Wiśniowy Zakątek
+  { t: 'house', id: 'cherry-pavilion', x: 194, y: 183, w: 6, h: 5 },
+  { t: 'house', id: 'cherry-house', x: 205, y: 190, w: 4, h: 4 },
+  { t: 'torch', x: 202, y: 181, w: 1, h: 1 },
+  // Bagienna Grota
+  { t: 'house', id: 'swamp-hut', x: 65, y: 105, w: 5, h: 4 },
+  { t: 'torch', x: 62, y: 103, w: 1, h: 1 },
+  // Samotne miejsca
+  { t: 'ruin', id: 'ruin-1', x: 86, y: 66, w: 5, h: 4 },
+  { t: 'tent', id: 'camp-1', x: 118, y: 147, w: 4, h: 3 },
+  { t: 'lighthouse', id: 'light-1', x: 206, y: 57, w: 3, h: 6 },
+  { t: 'shrine', id: 'shrine-1', x: 168, y: 118, w: 4, h: 4 },
+  { t: 'tower', id: 'tower-1', x: 58, y: 218, w: 4, h: 4 },
 ];
+export const MINE_STRUCT = STRUCTS.find(s => s.t === 'mine');
 export const isRiver = (x, y) => Math.abs(x - (24 + Math.round(Math.sin(y * .12) * 3))) <= 2;
+
+export const PLACES = [
+  { id: 'mine', name: 'Kopalnia Głębin', x: 46, y: 19, kind: 'mine', color: '#ffcf7a' },
+  { id: 'ruin-1', name: 'Stare Ruiny', x: 88, y: 68, kind: 'ruin', color: '#b8b8c0' },
+  { id: 'camp-1', name: 'Obóz Wędrowców', x: 120, y: 149, kind: 'camp', color: '#e8b070' },
+  { id: 'light-1', name: 'Latarnia Morska', x: 207, y: 60, kind: 'lighthouse', color: '#ffe08a' },
+  { id: 'shrine-1', name: 'Kapliczka Świtu', x: 170, y: 120, kind: 'shrine', color: '#b7e8ff' },
+  { id: 'tower-1', name: 'Wieża Maga Azura', x: 60, y: 220, kind: 'tower', color: '#c9a0ff' },
+];
+
+/* ---------- Kopalnia: osobny, proceduralny poziom pod ziemią ---------- */
+// Współrzędne kopalni są przesunięte o MINE_OFFSET, dzięki czemu cały świat
+// (frontend i backend) może dalej używać jednego układu x,y.
+export const MINE_OFFSET = 10000;
+export const MINE_W = 56;
+export const MINE_H = 42;
+export const MINE_SPAWN = { x: MINE_OFFSET + 28, y: MINE_OFFSET + 39 };
+export const MINE_EXIT = { x: MINE_OFFSET + 28, y: MINE_OFFSET + 36 };
+export const MINE_RETURN = { x: 43, y: 20 };
+export const isMine = (x, y) => x >= MINE_OFFSET && y >= MINE_OFFSET;
+export const zoneAt = (x, y) => isMine(Number(x), Number(y)) ? 'mine' : 'overworld';
+export const boundsFor = (x, y) => isMine(Number(x), Number(y))
+  ? { minX: MINE_OFFSET + 1, maxX: MINE_OFFSET + MINE_W - 2, minY: MINE_OFFSET + 1, maxY: MINE_OFFSET + MINE_H - 2 }
+  : { minX: 2, maxX: SIZE - 3, minY: 2, maxY: SIZE - 3 };
+
+const MINE_ROOMS = [
+  [22, 33, 15, 8], // wielka komora wejściowa
+  [14, 16, 24, 9], // serce kopalni
+  [5, 14, 10, 7],  // zachodnia hala
+  [37, 14, 12, 7], // wschodnia hala
+  [20, 4, 16, 9],  // mroźna grota bossa
+  [6, 27, 11, 8],  // południowy zachód
+  [40, 27, 11, 8], // południowy wschód
+  [3, 5, 8, 6],    // krypta północno-zachodnia
+  [48, 5, 6, 7],   // krypta północno-wschodnia
+];
+const MINE_CORRIDORS = [
+  [27, 24, 5, 10], [10, 18, 5, 3], [37, 18, 6, 3], [25, 12, 5, 5],
+  [9, 20, 3, 8], [44, 20, 3, 8], [16, 30, 7, 3], [6, 10, 4, 5],
+  [49, 11, 3, 4], [10, 7, 11, 3], [35, 7, 15, 3],
+];
+const inRect = (lx, ly, [x, y, w, h]) => lx >= x && lx < x + w && ly >= y && ly < y + h;
+
+export function mineTileAt(x, y) {
+  const lx = x - MINE_OFFSET, ly = y - MINE_OFFSET;
+  if (lx < 0 || ly < 0 || lx >= MINE_W || ly >= MINE_H) return 'minewall';
+  if (lx === 28 && ly === 36) return 'mineexit';
+  if (lx < 1 || ly < 1 || lx >= MINE_W - 1 || ly >= MINE_H - 1) return 'minewall';
+  let floor = false;
+  for (const r of MINE_ROOMS) if (inRect(lx, ly, r)) { floor = true; break; }
+  if (!floor) for (const r of MINE_CORRIDORS) if (inRect(lx, ly, r)) { floor = true; break; }
+  // Filary w sercu kopalni i ozdobne jaskinie w komorach.
+  if (floor && inRect(lx, ly, MINE_ROOMS[1])) {
+    const pillar = (lx - 14) % 6 === 0 && (ly - 16) % 4 === 0 && lx > 15 && lx < 36 && ly > 17 && ly < 23;
+    if (pillar && hash(lx * 3, ly * 5) > .28) return 'minewall';
+  }
+  if (floor) return 'minefloor';
+  // Naturalne szczeliny łączące komory — zawsze prowadzą do jakiejś komory.
+  if (hash(Math.floor(lx / 4) + 333, Math.floor(ly / 4) + 777) > .9) return 'minefloor';
+  return 'minewall';
+}
+export function mineResourceAt(x, y) {
+  if (mineTileAt(x, y) !== 'minewall') return null;
+  const lx = x - MINE_OFFSET, ly = y - MINE_OFFSET;
+  if (lx < 1 || ly < 1 || lx >= MINE_W - 1 || ly >= MINE_H - 1) return null;
+  // Im dalej od wejścia (mniejsze ly), tym głębiej i tym lepsze rudy.
+  const depth = Math.max(0, MINE_H - ly), r = hash(x * 5 + 3, y * 7 + 9), vein = hash(Math.floor(lx / 3) + 7, Math.floor(ly / 3) + 13);
+  if (depth >= 34 && vein > .62 && r > .8) return 'emerald_ore';
+  if (depth >= 30 && vein > .7 && r > .86) return 'diamond_ore';
+  if (depth >= 23 && r > .8) return 'gold_ore';
+  if (depth >= 14 && r > .66) return 'iron_ore';
+  if (r > .46) return 'coal_ore';
+  return 'stone';
+}
+
+/* ---------- Świat powierzchni ---------- */
 export function tileAt(x, y) {
+  if (isMine(x, y)) return mineTileAt(x, y);
   if (Math.abs(y - 19) < 1 && x > 10 && x < 44) return 'path'; // droga + most do kopalni
   const rx = 24 + Math.round(Math.sin(y * .12) * 3);
   if (Math.abs(x - rx) < 2) return 'water';
   if (Math.abs(x - rx) === 2) return 'bank';
-  for (const s of STRUCTS) if (x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h) return s.t === 'farm' ? 'farm' : 'house';
+  const s = STRUCTS.find(s => x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h);
+  if (s) return s.t === 'farm' ? 'farm' : s.t === 'mine' ? 'mineentry' : 'house';
   if (x > 7 && x < 17 && y > 7 && y < 15) return 'path';
+  // Ścieżki w wioskach (krzyż na środku).
+  for (const v of VILLAGES) {
+    const dx = Math.abs(x - v.x), dy = Math.abs(y - v.y);
+    if (dx <= v.r && dy <= v.r && (dx <= 1 || dy <= 1)) return 'path';
+  }
   if (inMount(x, y)) return 'cave';
-  if (biome(x, y) === 'desert') return 'sand';
-  return hash(x, y) > .965 ? 'flower' : 'grass';
+  const b = biome(x, y);
+  if (b === 'desert' || b === 'beach') return 'sand';
+  if (b === 'snowy') return 'snow';
+  if (b === 'savanna') return 'savanna';
+  if (b === 'swamp') return 'swamp';
+  if (b === 'cherry') return 'cherry';
+  return hash(x, y) > .958 ? 'flower' : 'grass';
 }
 // Surowiec do wykopania na polu (null = puste). Głębiej w kopalni lepsze rudy.
 export function resourceAt(x, y) {
+  if (isMine(x, y)) return mineResourceAt(x, y);
   const t = tileAt(x, y);
   if (t === 'cave') {
     if (y % 9 < 2 || (x - 44) % 14 < 2) return null; // tunele
@@ -39,24 +216,80 @@ export function resourceAt(x, y) {
     if (r > .78) return 'coal_ore';
     return 'stone';
   }
-  if (t === 'grass' || t === 'flower') return hash(x + 311, y - 97) > (biome(x, y) === 'forest' ? .78 : .93) ? 'tree' : null;
+  const b = biome(x, y), r = hash(x + 311, y - 97);
+  if (t === 'grass' || t === 'flower') return r > (b === 'forest' || b === 'dark_forest' ? .74 : .93) ? 'tree' : null;
+  if (t === 'snow') return r > .86 ? 'tree' : null;
+  if (t === 'cherry') return r > .82 ? 'tree' : null;
+  if (t === 'savanna') return r > .93 ? 'tree' : null;
+  if (t === 'swamp') return r > .9 ? 'tree' : null;
+  if (t === 'sand' && b === 'desert' && r > .985) return 'stone';
   return null;
 }
+
+export function structureAt(x, y) {
+  return STRUCTS.find(s => x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h) || null;
+}
+export const buildingDoor = b => {
+  const s = STRUCTS.find(v => v.id === b.struct);
+  return s ? { x: s.x + Math.floor(s.w / 2), y: s.y + s.h - 1 } : null;
+};
+export function buildingAt(x, y) {
+  for (const b of BUILDINGS) {
+    const s = STRUCTS.find(v => v.id === b.struct);
+    if (s && x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h) return b;
+  }
+  return null;
+}
+export const mineDoor = () => ({ x: MINE_STRUCT.x + Math.floor(MINE_STRUCT.w / 2), y: MINE_STRUCT.y + MINE_STRUCT.h - 1 });
+
 export const NPCS = [
   { id: 'mayor', name: 'Burmistrz Alfred', x: 11, y: 13, color: '#6b3fa0', say: 'Witaj, wędrowcze! Nasza wioska potrzebuje pomocnej ręki.' },
   { id: 'smith', name: 'Kowal Brom', x: 15, y: 13, color: '#5a4632', apron: '#1f1f1f', say: 'Dobra stal wymaga dobrego kamienia i żelaza.' },
   { id: 'miner', name: 'Górnik Gruby', x: 42, y: 19, color: '#8b5a2b', hat: 'helmet', say: 'Kopalnia na wschodzie kryje skarby. Im głębiej, tym lepsze rudy.' },
+  { id: 'guard', name: 'Strażnik Mira', x: 18, y: 17, color: '#3f5a8a', hat: 'helmet', say: 'W kopalni roi się od potworów. Zabierz broń i nie daj się otoczyć.' },
+  { id: 'innkeeper', name: 'Karczmarz Olek', x: 19, y: 24, color: '#8a4a2b', apron: '#d9d2c0', say: 'Odpocznij, zjedz jabłko i posłuchaj plotek z kopalni.' },
+  { id: 'farmer', name: 'Gospodarz Jan', x: 17, y: 12, color: '#6b8a3a', hat: 'straw', say: 'Na moim polu rośnie pszenica i dynie. Chcesz pomóc?' },
+  { id: 'fisher', name: 'Rybak Tymek', x: 21, y: 22, color: '#3f7a8a', say: 'W rzece pływają ryby, a wieczorem nad wodą tańczą świetliki.' },
+  // Piaskowa Ostoja
+  { id: 'desert-elder', name: 'Starzec Sahir', x: 147, y: 40, color: '#a86a2b', hat: 'straw', say: 'Piasek pamięta każdą karawanę. Rozgość się, wędrowcze.' },
+  { id: 'desert-trader', name: 'Kupiec Zafira', x: 154, y: 46, color: '#b04a7a', apron: '#e8c76a', say: 'Szmaragdy, przyprawy, dywany… wszystko na sprzedaż!' },
+  { id: 'desert-guard', name: 'Strażniczka Naila', x: 141, y: 40, color: '#8a5a2b', hat: 'helmet', say: 'Ruiny na północy strzegą starego skarbu. Uważaj na pułapki.' },
+  // Mroźna Przystań
+  { id: 'snow-hunter', name: 'Myśliwy Borys', x: 58, y: 178, color: '#5a6a8a', hat: 'helmet', say: 'Śnieg skrzypi pod butami, a wilki krążą po lesie. Bądź czujny.' },
+  { id: 'snow-smith', name: 'Kowalka Inga', x: 66, y: 177, color: '#7a5a3a', apron: '#2f2f2f', say: 'Zimne żelazo kuje się najlepiej. Przynieś mi trochę rudy.' },
+  // Wiśniowy Zakątek
+  { id: 'cherry-artist', name: 'Artystka Hana', x: 199, y: 190, color: '#c45a8a', say: 'Maluję płatki wiśni, zanim wiatr je porwie. Zostań na chwilę.' },
+  { id: 'cherry-monk', name: 'Mnich Kaito', x: 205, y: 185, color: '#8a6a9a', say: 'Spokój to najcenniejszy skarb. Medytuj przy kapliczce.' },
+  // Bagienna Grota
+  { id: 'swamp-witch', name: 'Wiedźma Mokra', x: 68, y: 108, color: '#4a6a3a', hat: 'straw', say: 'Bagna dają mi zioła i sekrety. Czego szukasz, robaczku?' },
+  { id: 'swamp-hermit', name: 'Pustelnik Bartek', x: 61, y: 112, color: '#5a4a2b', say: 'Żaby mówią mi więcej niż ludzie. Dziś ostrzegają przed ogniem.' },
+  // Samotne miejsca
+  { id: 'mage', name: 'Mag Azur', x: 60, y: 222, color: '#4a3a8a', say: 'Wieża pamięta czasy, gdy gwiazdy były bliżej. Weź, co znajdziesz.' },
+  { id: 'pilgrim', name: 'Pielgrzymka Ola', x: 170, y: 117, color: '#8a7a4a', say: 'Kapliczka świeci nocą. Mówią, że spełnia jedno życzenie.' },
 ];
+
 export const ITEMS = {
   'block-dirt': ['Ziemia', 'common'], 'block-stone': ['Kamień', 'common'], 'block-wood': ['Deski dębowe', 'uncommon'],
   stick: ['Patyk', 'common'], coal: ['Węgiel', 'common'], iron_ore: ['Ruda żelaza', 'uncommon'], gold_ore: ['Ruda złota', 'rare'],
-  iron_ingot: ['Sztabka żelaza', 'uncommon'], diamond: ['Diament', 'epic'], torch: ['Pochodnia', 'common'], apple: ['Jabłko', 'common'],
+  emerald_ore: ['Ruda szmaragdu', 'rare'],
+  iron_ingot: ['Sztabka żelaza', 'uncommon'], gold_ingot: ['Sztabka złota', 'rare'], diamond: ['Diament', 'epic'],
+  torch: ['Pochodnia', 'common'], apple: ['Jabłko', 'common'], bread: ['Chleb', 'common'], chest: ['Skrzynia', 'uncommon'],
   wooden_pickaxe: ['Drewniany kilof', 'common'], stone_pickaxe: ['Kamienny kilof', 'uncommon'], iron_pickaxe: ['Żelazny kilof', 'rare'],
-  diamond_pickaxe: ['Diamentowy kilof', 'epic'], iron_sword: ['Żelazny miecz', 'rare'],
+  diamond_pickaxe: ['Diamentowy kilof', 'epic'], wooden_sword: ['Drewniany miecz', 'common'], stone_sword: ['Kamienny miecz', 'uncommon'],
+  iron_sword: ['Żelazny miecz', 'rare'], diamond_sword: ['Diamentowy miecz', 'epic'],
+  bone: ['Kość', 'common'], string: ['Nić', 'common'], gunpowder: ['Proch strzelniczy', 'uncommon'],
+  slime_ball: ['Kula szlamu', 'common'], rotten_flesh: ['Zgniłe mięso', 'common'], leather: ['Skóra', 'uncommon'],
+  emerald: ['Szmaragd', 'rare'], golden_apple: ['Złote jabłko', 'epic'], arrow: ['Strzała', 'common'],
+  map: ['Mapa świata', 'rare'], ender_pearl: ['Perła endermana', 'rare'], magma_cream: ['Krem magmy', 'uncommon'],
+  glowstone_dust: ['Pył światła', 'uncommon'], relic: ['Relikt przodków', 'epic'],
 };
-export const DROPS = { tree: ['block-wood', 2], stone: ['block-stone', 1], coal_ore: ['coal', 1], iron_ore: ['iron_ore', 1], gold_ore: ['gold_ore', 1], diamond_ore: ['diamond', 1] };
+export const DROPS = { tree: ['block-wood', 2], stone: ['block-stone', 1], coal_ore: ['coal', 1], iron_ore: ['iron_ore', 1], gold_ore: ['gold_ore', 1], emerald_ore: ['emerald', 1], diamond_ore: ['diamond', 1] };
 export const TIERS = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'];
-export const TOOL_NEED = { stone: 'wooden_pickaxe', coal_ore: 'wooden_pickaxe', iron_ore: 'stone_pickaxe', gold_ore: 'iron_pickaxe', diamond_ore: 'iron_pickaxe' };
+export const TOOL_NEED = { stone: 'wooden_pickaxe', coal_ore: 'wooden_pickaxe', iron_ore: 'stone_pickaxe', gold_ore: 'iron_pickaxe', emerald_ore: 'iron_pickaxe', diamond_ore: 'iron_pickaxe' };
+export const WEAPON_DAMAGE = {
+  fist: 1, wooden_pickaxe: 2, stone_pickaxe: 3, iron_pickaxe: 4, diamond_pickaxe: 5,
+  wooden_sword: 3, stone_sword: 4, iron_sword: 6, diamond_sword: 8,
+};
 // Receptury trzeba odkryć: eksperymentuj w siatce craftingu albo zdobądź wskazówkę od mieszkańców.
 export const RECIPES = [
   { key: 'stick', in: { 'block-wood': 1 }, out: ['stick', 4] },
@@ -64,17 +297,286 @@ export const RECIPES = [
   { key: 'stone_pickaxe', in: { 'block-stone': 3, stick: 2 }, out: ['stone_pickaxe', 1] },
   { key: 'torch', in: { coal: 1, stick: 1 }, out: ['torch', 4] },
   { key: 'iron_ingot', in: { iron_ore: 1, coal: 1 }, out: ['iron_ingot', 1] },
+  { key: 'gold_ingot', in: { gold_ore: 1, coal: 1 }, out: ['gold_ingot', 1] },
   { key: 'iron_pickaxe', in: { iron_ingot: 3, stick: 2 }, out: ['iron_pickaxe', 1] },
+  { key: 'wooden_sword', in: { 'block-wood': 2, stick: 1 }, out: ['wooden_sword', 1] },
+  { key: 'stone_sword', in: { 'block-stone': 2, stick: 1 }, out: ['stone_sword', 1] },
   { key: 'iron_sword', in: { iron_ingot: 2, stick: 1 }, out: ['iron_sword', 1] },
+  { key: 'diamond_sword', in: { diamond: 2, stick: 1 }, out: ['diamond_sword', 1] },
   { key: 'diamond_pickaxe', in: { diamond: 3, stick: 2 }, out: ['diamond_pickaxe', 1] },
+  { key: 'golden_apple', in: { gold_ingot: 1, apple: 1 }, out: ['golden_apple', 1] },
 ];
 export const matchRecipe = ing => RECIPES.find(r => { const a = Object.keys(r.in), b = Object.keys(ing); return a.length === b.length && a.every(k => ing[k] === r.in[k]); });
 export const QUESTS = [
-  { key: 'm1', npc: 'mayor', title: 'Drewno na start', text: 'Zetnij drzewa i przynieś mi 4 deski. Pokażę Ci, jak zrobić kilof.', need: { 'block-wood': 4 }, reward: { xp: 20, mcoins: 15, recipes: ['stick', 'wooden_pickaxe'] } },
+  { key: 'm1', npc: 'mayor', title: 'Drewno na start', text: 'Zetnij drzewa i przynieś mi 4 deski. W nagrodę dostaniesz mapę okolicy.', need: { 'block-wood': 4 }, reward: { xp: 20, mcoins: 15, recipes: ['stick', 'wooden_pickaxe'], items: { map: 1 } } },
   { key: 'm2', npc: 'mayor', after: 'm1', title: 'Pierwsze narzędzie', text: 'Wytwórz drewniany kilof i pokaż mi go.', need: { wooden_pickaxe: 1 }, reward: { xp: 40, mcoins: 30, recipes: ['torch'] } },
   { key: 's1', npc: 'smith', after: 'm2', title: 'Kamień na kuźnię', text: 'Wykop w kopalni 10 kamieni.', need: { 'block-stone': 10 }, reward: { xp: 40, mcoins: 25, recipes: ['stone_pickaxe'] } },
   { key: 'g1', npc: 'miner', after: 'm2', title: 'Węgiel do latarni', text: 'Przynieś 5 sztuk węgla.', need: { coal: 5 }, reward: { xp: 50, mcoins: 40, recipes: ['iron_ingot'] } },
   { key: 'g2', npc: 'miner', after: 'g1', title: 'Żelazo!', text: 'Wytop 3 sztabki żelaza. Ruda + węgiel.', need: { iron_ingot: 3 }, reward: { xp: 80, mcoins: 60, recipes: ['iron_pickaxe', 'iron_sword'] } },
+  { key: 'g3', npc: 'miner', after: 'g2', title: 'Serce kopalni', text: 'Zejdź w głąb i przynieś 1 diament oraz 2 szmaragdy.', need: { diamond: 1, emerald: 2 }, reward: { xp: 160, mcoins: 120, recipes: ['diamond_pickaxe'] } },
   { key: 's2', npc: 'smith', after: 'g2', title: 'Miecz dla straży', text: 'Potrzebuję żelaznego miecza.', need: { iron_sword: 1 }, reward: { xp: 90, mcoins: 80, recipes: [] } },
-  { key: 's3', npc: 'smith', after: 's2', title: 'Diamentowa wyprawa', text: 'Przynieś 2 diamenty z głębi kopalni (żelazny kilof!).', need: { diamond: 2 }, reward: { xp: 200, mcoins: 150, recipes: ['diamond_pickaxe'] } },
+  { key: 's3', npc: 'smith', after: 's2', title: 'Diamentowa wyprawa', text: 'Przynieś 2 diamenty z głębi kopalni (żelazny kilof!).', need: { diamond: 2 }, reward: { xp: 200, mcoins: 150, recipes: ['diamond_pickaxe', 'diamond_sword'] } },
+  { key: 'c1', npc: 'guard', after: 'm1', title: 'Czystka w kopalni', text: 'Pokonaj kilka potworów i przynieś 3 zgniłe mięsa oraz 2 kości.', need: { rotten_flesh: 3, bone: 2 }, reward: { xp: 70, mcoins: 55, recipes: ['stone_sword'] } },
+  { key: 'c2', npc: 'guard', after: 'c1', title: 'Proch i nici', text: 'Creepy i pająki zostawiają cenne składniki. Przynieś 2 prochy i 2 nici.', need: { gunpowder: 2, string: 2 }, reward: { xp: 120, mcoins: 90, recipes: [] } },
+  { key: 'c3', npc: 'guard', after: 'c2', title: 'Strażnik Głębin', text: 'Pokonaj bossa kopalni i przynieś jego relikt.', need: { relic: 1 }, reward: { xp: 260, mcoins: 220, recipes: ['diamond_sword'] } },
+  { key: 't1', npc: 'innkeeper', after: 'm1', title: 'Jabłka dla gości', text: 'Moja piwnica świeci pustkami. Przynieś 3 jabłka, a zdradzę przepis na złote jabłko.', need: { apple: 3 }, reward: { xp: 35, mcoins: 30, recipes: ['golden_apple'] } },
+  { key: 'f1', npc: 'farmer', after: 'm1', title: 'Plony dla wioski', text: 'Przynieś 6 desek na naprawę płotu.', need: { 'block-wood': 6 }, reward: { xp: 30, mcoins: 25, recipes: [] } },
+  { key: 'd1', npc: 'desert-elder', after: 'm1', title: 'Karawana bez wody', text: 'Piaskowa Ostoja potrzebuje 8 kamieni na studnię.', need: { 'block-stone': 8 }, reward: { xp: 70, mcoins: 60, recipes: ['gold_ingot'] } },
+  { key: 'd2', npc: 'desert-trader', after: 'd1', title: 'Szmaragd dla kupca', text: 'Przynieś 1 szmaragd, a dostaniesz mapę skarbów.', need: { emerald: 1 }, reward: { xp: 90, mcoins: 80, recipes: [] } },
+  { key: 'n1', npc: 'snow-hunter', after: 'm1', title: 'Zapasy na zimę', text: 'Przynieś 4 sztuki zgniłego mięsa dla wilków.', need: { rotten_flesh: 4 }, reward: { xp: 70, mcoins: 55, recipes: ['iron_sword'] } },
+  { key: 'n2', npc: 'snow-smith', after: 'n1', title: 'Żelazo spod lodu', text: 'Potrzebuję 2 sztabek żelaza na narzędzia.', need: { iron_ingot: 2 }, reward: { xp: 90, mcoins: 75, recipes: [] } },
+  { key: 'h1', npc: 'cherry-artist', after: 'm1', title: 'Farby z natury', text: 'Przynieś 5 jabłek, zrobię z nich czerwony pigment.', need: { apple: 5 }, reward: { xp: 60, mcoins: 50, recipes: [] } },
+  { key: 'h2', npc: 'cherry-monk', after: 'h1', title: 'Dar dla kapliczki', text: 'Złóż 2 szmaragdy przy kapliczce.', need: { emerald: 2 }, reward: { xp: 120, mcoins: 100, recipes: ['golden_apple'] } },
+  { key: 'b1', npc: 'swamp-witch', after: 'm1', title: 'Bagno ma moc', text: 'Przynieś 3 kule szlamu i 1 proch strzelniczy.', need: { slime_ball: 3, gunpowder: 1 }, reward: { xp: 100, mcoins: 85, recipes: ['torch'] } },
+  { key: 'b2', npc: 'swamp-hermit', after: 'b1', title: 'Ogniki nad wodą', text: 'Przynieś 2 kości i 2 pochodnie na ołtarz.', need: { bone: 2, torch: 2 }, reward: { xp: 80, mcoins: 70, recipes: [] } },
+  { key: 'w1', npc: 'mage', after: 'g3', title: 'Wieża i gwiazdy', text: 'Mag potrzebuje 3 diamentów do soczewki.', need: { diamond: 3 }, reward: { xp: 300, mcoins: 250, recipes: [] } },
 ];
+
+/* ---------- Budynki, do których można wejść ---------- */
+export const BUILDINGS = [
+  {
+    id: 'mayor', struct: 'mayor', name: 'Dom Burmistrza', npc: 'mayor', bg: 'wood',
+    desc: 'Ciepłe drewniane wnętrze, stosy dokumentów i wielka skrzynia z zapasami dla wioski.',
+    chests: ['chest-mayor'],
+  },
+  {
+    id: 'smithy', struct: 'smithy', name: 'Kuźnia Broma', npc: 'smith', bg: 'stone',
+    desc: 'Rozżarzony piec, kowadło i zapach metalu. W kącie stoi skrzynia z surowcami.',
+    chests: ['chest-smithy'],
+  },
+  {
+    id: 'tavern', struct: 'tavern', name: 'Tawerna pod Złotym Kilofem', npc: 'innkeeper', bg: 'wood',
+    desc: 'Najlepsze miejsce na odpoczynek po wyprawie. Za szynkwasem kryje się stara skrzynia.',
+    chests: ['chest-tavern'],
+  },
+  {
+    id: 'desert-hall', struct: 'desert-hall', name: 'Ratusz Piaskowej Ostoi', npc: 'desert-elder', bg: 'stone',
+    desc: 'Chłodne kamienne wnętrze, mozaiki i skrzynia pełna kupieckich towarów.',
+    chests: ['chest-desert'],
+  },
+  {
+    id: 'snow-lodge', struct: 'snow-lodge', name: 'Lodowa Gospoda', npc: 'snow-smith', bg: 'wood',
+    desc: 'Kominek buzuje, a za skórzaną zasłoną ukryto zapasy na zimę.',
+    chests: ['chest-snow'],
+  },
+  {
+    id: 'cherry-pavilion', struct: 'cherry-pavilion', name: 'Pawilon Kwitnącej Wiśni', npc: 'cherry-artist', bg: 'wood',
+    desc: 'Płatki wiśni wirują w powietrzu. W kącie stoi elegancka skrzynia artystki.',
+    chests: ['chest-cherry'],
+  },
+  {
+    id: 'swamp-hut', struct: 'swamp-hut', name: 'Chata Wiedźmy', npc: 'swamp-witch', bg: 'wood',
+    desc: 'Zioła wiszą pod sufitem, w kotle bulgocze zielona mikstura, a skrzynia skrzypi złowieszczo.',
+    chests: ['chest-swamp'],
+  },
+];
+
+/* ---------- Skrzynki: 27 slotów, łup losowany przy pierwszym otwarciu ---------- */
+export const CHESTS = [
+  {
+    id: 'chest-mayor', name: 'Skrzynia burmistrza', mcoins: 25, xp: 10,
+    loot: [
+      { key: 'bread', min: 2, max: 3 }, { key: 'torch', min: 2, max: 4 },
+      { key: 'emerald', min: 1, max: 1, chance: .35 }, { key: 'apple', min: 1, max: 2 },
+    ],
+  },
+  {
+    id: 'chest-smithy', name: 'Skrzynia kowala', mcoins: 15, xp: 10,
+    loot: [
+      { key: 'iron_ingot', min: 1, max: 2 }, { key: 'coal', min: 2, max: 4 },
+      { key: 'stone_sword', min: 1, max: 1, chance: .4 }, { key: 'stick', min: 2, max: 5 },
+    ],
+  },
+  {
+    id: 'chest-tavern', name: 'Skrzynia karczmarza', mcoins: 20, xp: 10,
+    loot: [
+      { key: 'bread', min: 2, max: 4 }, { key: 'apple', min: 2, max: 3 },
+      { key: 'golden_apple', min: 1, max: 1, chance: .15 }, { key: 'emerald', min: 1, max: 1, chance: .2 },
+    ],
+  },
+  {
+    id: 'mine-1', name: 'Stara skrzynia górnika', x: MINE_OFFSET + 24, y: MINE_OFFSET + 35, mcoins: 35, xp: 20,
+    loot: [
+      { key: 'coal', min: 3, max: 6 }, { key: 'torch', min: 2, max: 5 },
+      { key: 'iron_ore', min: 1, max: 3 }, { key: 'emerald', min: 1, max: 1, chance: .3 },
+    ],
+  },
+  {
+    id: 'mine-2', name: 'Zapomniana skrzynia', x: MINE_OFFSET + 8, y: MINE_OFFSET + 30, mcoins: 60, xp: 35,
+    loot: [
+      { key: 'gold_ore', min: 1, max: 3 }, { key: 'iron_ingot', min: 1, max: 2 },
+      { key: 'golden_apple', min: 1, max: 1, chance: .25 }, { key: 'diamond', min: 1, max: 1, chance: .18 },
+    ],
+  },
+  {
+    id: 'mine-3', name: 'Skrzynia w głębi', x: MINE_OFFSET + 47, y: MINE_OFFSET + 31, mcoins: 90, xp: 45,
+    loot: [
+      { key: 'diamond', min: 1, max: 2 }, { key: 'iron_ingot', min: 2, max: 4 },
+      { key: 'emerald', min: 1, max: 2 }, { key: 'golden_apple', min: 1, max: 1, chance: .35 },
+    ],
+  },
+  {
+    id: 'mine-4', name: 'Skrzynia bossa', x: MINE_OFFSET + 33, y: MINE_OFFSET + 5, mcoins: 140, xp: 70,
+    loot: [
+      { key: 'diamond', min: 2, max: 3 }, { key: 'emerald', min: 2, max: 3 },
+      { key: 'ender_pearl', min: 1, max: 2 }, { key: 'golden_apple', min: 1, max: 2, chance: .6 },
+    ],
+  },
+  {
+    id: 'mine-5', name: 'Skrzynia w krypcie', x: MINE_OFFSET + 51, y: MINE_OFFSET + 8, mcoins: 110, xp: 55,
+    loot: [
+      { key: 'glowstone_dust', min: 3, max: 6 }, { key: 'gold_ingot', min: 1, max: 3 },
+      { key: 'emerald', min: 1, max: 2 }, { key: 'diamond', min: 1, max: 1, chance: .25 },
+    ],
+  },
+  {
+    id: 'chest-desert', name: 'Skrzynia karawany', mcoins: 45, xp: 25,
+    loot: [
+      { key: 'gold_ore', min: 2, max: 4 }, { key: 'emerald', min: 1, max: 2 },
+      { key: 'bread', min: 2, max: 4 }, { key: 'golden_apple', min: 1, max: 1, chance: .3 },
+    ],
+  },
+  {
+    id: 'chest-snow', name: 'Skrzynia na zimę', mcoins: 45, xp: 25,
+    loot: [
+      { key: 'iron_ingot', min: 2, max: 4 }, { key: 'leather', min: 2, max: 3 },
+      { key: 'bread', min: 3, max: 5 }, { key: 'iron_sword', min: 1, max: 1, chance: .25 },
+    ],
+  },
+  {
+    id: 'chest-cherry', name: 'Skrzynia artystki', mcoins: 50, xp: 30,
+    loot: [
+      { key: 'apple', min: 4, max: 6 }, { key: 'emerald', min: 1, max: 2 },
+      { key: 'golden_apple', min: 1, max: 1, chance: .3 }, { key: 'torch', min: 3, max: 5 },
+    ],
+  },
+  {
+    id: 'chest-swamp', name: 'Bagienna skrzynia', mcoins: 55, xp: 30,
+    loot: [
+      { key: 'slime_ball', min: 3, max: 5 }, { key: 'gunpowder', min: 2, max: 4 },
+      { key: 'emerald', min: 1, max: 2 }, { key: 'golden_apple', min: 1, max: 1, chance: .2 },
+    ],
+  },
+  {
+    id: 'chest-ruin', name: 'Skrzynia w ruinach', x: 90, y: 69, mcoins: 65, xp: 40,
+    loot: [
+      { key: 'relic', min: 1, max: 1 }, { key: 'gold_ore', min: 1, max: 3 },
+      { key: 'emerald', min: 1, max: 1 }, { key: 'diamond', min: 1, max: 1, chance: .2 },
+    ],
+  },
+  {
+    id: 'chest-camp', name: 'Skrzynia wędrowców', x: 120, y: 148, mcoins: 30, xp: 20,
+    loot: [
+      { key: 'bread', min: 3, max: 5 }, { key: 'torch', min: 3, max: 6 },
+      { key: 'leather', min: 1, max: 2 }, { key: 'map', min: 1, max: 1, chance: .2 },
+    ],
+  },
+  {
+    id: 'chest-shrine', name: 'Dar kapliczki', x: 170, y: 119, mcoins: 70, xp: 45,
+    loot: [
+      { key: 'emerald', min: 1, max: 2 }, { key: 'golden_apple', min: 1, max: 1 },
+      { key: 'glowstone_dust', min: 2, max: 4 }, { key: 'diamond', min: 1, max: 1, chance: .15 },
+    ],
+  },
+  {
+    id: 'chest-tower', name: 'Skrzynia maga', x: 60, y: 219, mcoins: 90, xp: 55,
+    loot: [
+      { key: 'diamond', min: 1, max: 2 }, { key: 'ender_pearl', min: 1, max: 2 },
+      { key: 'glowstone_dust', min: 3, max: 5 }, { key: 'emerald', min: 1, max: 2 },
+    ],
+  },
+  {
+    id: 'chest-lighthouse', name: 'Skrzynia latarnika', x: 208, y: 60, mcoins: 60, xp: 35,
+    loot: [
+      { key: 'torch', min: 4, max: 8 }, { key: 'iron_ingot', min: 1, max: 2 },
+      { key: 'emerald', min: 1, max: 1 }, { key: 'map', min: 1, max: 1, chance: .35 },
+    ],
+  },
+];
+
+/* ---------- Potwory i walka ---------- */
+export const MOB_TYPES = {
+  zombie: { name: 'Zombie', hp: 16, dmg: 4, speed: .012, xp: 14, color: '#4f7a3a' },
+  husk: { name: 'Husk', hp: 20, dmg: 5, speed: .009, xp: 20, color: '#b09a6a' },
+  skeleton: { name: 'Szkielet', hp: 12, dmg: 5, speed: .010, xp: 16, color: '#d8d4c4', ranged: true },
+  spider: { name: 'Pająk', hp: 10, dmg: 3, speed: .022, xp: 12, color: '#2d2d33' },
+  cave_spider: { name: 'Jaskiniowy pająk', hp: 9, dmg: 4, speed: .026, xp: 14, color: '#3a2a44' },
+  slime: { name: 'Slime', hp: 8, dmg: 2, speed: .009, xp: 8, color: '#5fbf4a' },
+  creeper: { name: 'Creeper', hp: 14, dmg: 9, speed: .011, xp: 18, color: '#4caf50' },
+  enderman: { name: 'Enderman', hp: 18, dmg: 7, speed: .017, xp: 26, color: '#16121e' },
+  witch: { name: 'Wiedźma', hp: 14, dmg: 6, speed: .008, xp: 24, color: '#4a2a5a', ranged: true },
+  magma_cube: { name: 'Magmowy sześcian', hp: 22, dmg: 6, speed: .007, xp: 26, color: '#c45a1a' },
+  guardian: { name: 'Strażnik Głębin', hp: 90, dmg: 10, speed: .008, xp: 120, color: '#3f8a8a', boss: true },
+};
+export const MOB_SPAWNS = [
+  // Kopalnia: każda komora ma własnych lokatorów.
+  { id: 'm-z1', type: 'zombie', x: MINE_OFFSET + 18, y: MINE_OFFSET + 22, level: 1 },
+  { id: 'm-z2', type: 'zombie', x: MINE_OFFSET + 33, y: MINE_OFFSET + 22, level: 1 },
+  { id: 'm-z3', type: 'zombie', x: MINE_OFFSET + 27, y: MINE_OFFSET + 38, level: 1 },
+  { id: 'm-s1', type: 'skeleton', x: MINE_OFFSET + 24, y: MINE_OFFSET + 8, level: 2 },
+  { id: 'm-s2', type: 'skeleton', x: MINE_OFFSET + 31, y: MINE_OFFSET + 6, level: 2 },
+  { id: 'm-s3', type: 'skeleton', x: MINE_OFFSET + 44, y: MINE_OFFSET + 17, level: 3 },
+  { id: 'm-p1', type: 'spider', x: MINE_OFFSET + 8, y: MINE_OFFSET + 17, level: 1 },
+  { id: 'm-p2', type: 'spider', x: MINE_OFFSET + 44, y: MINE_OFFSET + 18, level: 2 },
+  { id: 'm-p3', type: 'spider', x: MINE_OFFSET + 12, y: MINE_OFFSET + 30, level: 3 },
+  { id: 'm-cs1', type: 'cave_spider', x: MINE_OFFSET + 10, y: MINE_OFFSET + 33, level: 2 },
+  { id: 'm-cs2', type: 'cave_spider', x: MINE_OFFSET + 45, y: MINE_OFFSET + 30, level: 3 },
+  { id: 'm-c1', type: 'creeper', x: MINE_OFFSET + 20, y: MINE_OFFSET + 7, level: 2 },
+  { id: 'm-c2', type: 'creeper', x: MINE_OFFSET + 46, y: MINE_OFFSET + 32, level: 3 },
+  { id: 'm-sl1', type: 'slime', x: MINE_OFFSET + 28, y: MINE_OFFSET + 10, level: 1 },
+  { id: 'm-sl2', type: 'slime', x: MINE_OFFSET + 16, y: MINE_OFFSET + 19, level: 2 },
+  { id: 'm-h1', type: 'husk', x: MINE_OFFSET + 21, y: MINE_OFFSET + 18, level: 2 },
+  { id: 'm-e1', type: 'enderman', x: MINE_OFFSET + 6, y: MINE_OFFSET + 7, level: 3 },
+  { id: 'm-w1', type: 'witch', x: MINE_OFFSET + 50, y: MINE_OFFSET + 8, level: 3 },
+  { id: 'm-m1', type: 'magma_cube', x: MINE_OFFSET + 24, y: MINE_OFFSET + 18, level: 2 },
+  { id: 'm-boss', type: 'guardian', x: MINE_OFFSET + 28, y: MINE_OFFSET + 5, level: 5 },
+  // Powierzchnia: nocne stworzenia w mrocznych zakątkach.
+  { id: 'w-z1', type: 'zombie', x: 34, y: 108, level: 2 },
+  { id: 'w-s1', type: 'skeleton', x: 98, y: 128, level: 2 },
+  { id: 'w-p1', type: 'spider', x: 78, y: 96, level: 2 },
+  { id: 'w-sl1', type: 'slime', x: 118, y: 152, level: 2 },
+  { id: 'w-e1', type: 'enderman', x: 182, y: 176, level: 3 },
+  { id: 'w-c1', type: 'creeper', x: 32, y: 58, level: 2 },
+];
+export const LOOT_TABLES = {
+  zombie: [
+    { key: 'rotten_flesh', min: 1, max: 2, chance: 1 }, { key: 'bone', min: 1, max: 1, chance: .35 },
+    { key: 'iron_ingot', min: 1, max: 1, chance: .08 },
+  ],
+  husk: [
+    { key: 'rotten_flesh', min: 1, max: 3, chance: 1 }, { key: 'leather', min: 1, max: 1, chance: .25 },
+    { key: 'gold_ingot', min: 1, max: 1, chance: .08 },
+  ],
+  skeleton: [
+    { key: 'bone', min: 1, max: 2, chance: 1 }, { key: 'arrow', min: 1, max: 3, chance: .55 },
+    { key: 'string', min: 1, max: 1, chance: .2 },
+  ],
+  spider: [
+    { key: 'string', min: 1, max: 2, chance: 1 }, { key: 'slime_ball', min: 1, max: 1, chance: .15 },
+  ],
+  cave_spider: [
+    { key: 'string', min: 1, max: 3, chance: 1 }, { key: 'slime_ball', min: 1, max: 1, chance: .22 },
+  ],
+  slime: [
+    { key: 'slime_ball', min: 1, max: 2, chance: 1 }, { key: 'emerald', min: 1, max: 1, chance: .05 },
+  ],
+  creeper: [
+    { key: 'gunpowder', min: 1, max: 2, chance: 1 }, { key: 'coal', min: 1, max: 2, chance: .3 },
+    { key: 'emerald', min: 1, max: 1, chance: .04 },
+  ],
+  enderman: [
+    { key: 'ender_pearl', min: 1, max: 1, chance: 1 }, { key: 'emerald', min: 1, max: 1, chance: .12 },
+  ],
+  witch: [
+    { key: 'glowstone_dust', min: 1, max: 2, chance: 1 }, { key: 'gunpowder', min: 1, max: 2, chance: .4 },
+    { key: 'golden_apple', min: 1, max: 1, chance: .06 },
+  ],
+  magma_cube: [
+    { key: 'magma_cream', min: 1, max: 2, chance: 1 }, { key: 'coal', min: 1, max: 2, chance: .4 },
+  ],
+  guardian: [
+    { key: 'relic', min: 1, max: 1, chance: 1 }, { key: 'diamond', min: 2, max: 4, chance: 1 },
+    { key: 'emerald', min: 2, max: 4, chance: 1 }, { key: 'golden_apple', min: 1, max: 2, chance: .6 },
+    { key: 'ender_pearl', min: 1, max: 2, chance: .4 },
+  ],
+};

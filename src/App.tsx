@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { drawScene } from './draw.js';
-import { NPCS, QUESTS, RECIPES, ITEMS, SIZE, tileAt, resourceAt, hash, matchRecipe } from './shared/game.js';
+import { NPCS, QUESTS, RECIPES, ITEMS, SIZE, tileAt, resourceAt, hash, matchRecipe, CHESTS, BUILDINGS, MOB_TYPES, MOB_SPAWNS, WEAPON_DAMAGE, isMine, zoneAt, boundsFor, MINE_SPAWN, MINE_EXIT, MINE_RETURN, MINE_STRUCT, mineDoor, buildingAt, buildingDoor } from './shared/game.js';
 import { SkinViewer, IdleAnimation } from 'skinview3d';
-import { Activity, Apple, Backpack, Check, ChevronRight, Coins, Compass, Crown, Gem, Heart, Home, LockKeyhole, LogOut, Mail, Map, Package, Pickaxe, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, Maximize2, Minimize2, ArrowUp, ArrowRight, HardHat, Shirt, Sword, Footprints } from 'lucide-react';
+import { Activity, Apple, Backpack, Check, ChevronRight, Coins, Compass, Crown, Gem, Heart, Home, LockKeyhole, LogOut, Mail, Map, Package, Pickaxe, ScrollText, Settings, Shield, ShoppingBag, Sparkles, Swords, UserRound, Utensils, Zap, Maximize2, Minimize2, ArrowUp, ArrowRight, HardHat, Shirt, Sword, Footprints, DoorOpen, Skull, Users, Crosshair, Flame } from 'lucide-react';
 
 type User={id:number;email:string;minecraftUsername:string|null;mcoins:number;level:number;experience:number;health:number;hunger:number;energy:number;x:number;y:number};
 type Item={itemKey:string;itemName:string;rarity:string;quantity:number};
@@ -10,6 +10,16 @@ type Quest={id:string;title:string;description:string;reward:number;progress:num
 type Product={id:number;productKey:string;name:string;description:string;price:number;rarity:string;itemKey:string};
 type Overview={user:User;inventory:Item[];quests:Quest[];products:Product[]};
 type Tab='world'|'profile'|'quests'|'shop'|'settings';
+type LootLine={itemKey:string;itemName:string;quantity:number};
+type ChestView={name:string;loot:LootLine[];empty?:boolean;mcoins?:number;xp?:number};
+type Building=typeof BUILDINGS[number];
+type MobState={id:string;type:string;name:string;x:number;y:number;sx:number;sy:number;hp:number;maxHp:number;dmg:number;speed:number;xp:number;level:number;alive:boolean;respawn:number;nextAttack:number;hit:number;dirX:number;dirY:number};
+type PlayerMarker={id:number;x:number;y:number;zone:string;username:string|null;level:number};
+type FloatEffect={x:number;y:number;text:string;color:string;born:number;kind?:string};
+const spawnMob=(s:any):MobState=>{
+ const d=(MOB_TYPES as any)[s.type]||(MOB_TYPES as any).zombie;
+ return{id:s.id,type:s.type,name:d.name,x:s.x,y:s.y,sx:s.x,sy:s.y,hp:d.hp,maxHp:d.hp,dmg:d.dmg,speed:d.speed,xp:d.xp,level:s.level||1,alive:true,respawn:0,nextAttack:0,hit:0,dirX:0,dirY:1};
+};
 const API=import.meta.env.VITE_API_URL||'';
 async function api<T=any>(path:string,token?:string,options:RequestInit={}):Promise<T>{
  const res=await fetch(API+'/api'+path,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...options.headers}});
@@ -39,7 +49,7 @@ const TEXTURE_BY_KEY:Record<string,string>={
  apple:'apple',bread:'bread',torch:'torch',chest:'chest',crafting_table:'crafting_table',
  wooden_pickaxe:'wooden_pickaxe',stone_pickaxe:'stone_pickaxe',iron_pickaxe:'iron_pickaxe',
  diamond_pickaxe:'diamond_pickaxe',wooden_sword:'wooden_sword',stone_sword:'stone_sword',
- iron_sword:'iron_sword',diamond_sword:'diamond_sword',oak_leaves:'oak_leaves'
+ iron_sword:'iron_sword',diamond_sword:'diamond_sword',oak_leaves:'oak_leaves',bone:'bone',string:'string',gunpowder:'gunpowder',slime_ball:'slime_ball',rotten_flesh:'rotten_flesh',leather:'leather',emerald:'emerald',golden_apple:'golden_apple',arrow:'arrow',wheat:'wheat'
 };
 const textureCache:Record<string,HTMLImageElement>={};
 function textureName(key:string,name=''){
@@ -114,20 +124,79 @@ function NpcDialog({npc,inventory,done,onTurn,onClose}:{npc:typeof NPCS[number];
   {note&&<div className="inv-note">{note}</div>}
  </div></div>;
 }
+type ChestSlot={slot:number;itemKey:string;itemName:string;rarity:string;quantity:number}|null;
+function ChestModal({name,slots,onDeposit,onWithdraw,onClose,note}:{name:string;slots:ChestSlot[];onDeposit:()=>void;onWithdraw:(slot:number,qty:number)=>void;onClose:()=>void;note:string}){
+  return <div className="mmo-modal-bg" onClick={onClose}><div className="inv chest-modal" onClick={e=>e.stopPropagation()}>
+   <div className="inv-head"><div><small>SKRZYNIA 3×9</small><h2>{name}</h2></div><button onClick={onClose}>×</button></div>
+   <div className="chest-grid">{slots.map((s,i)=>s?<button key={i} className={'inv-slot has '+s.rarity} title={s.itemName} onClick={()=>onWithdraw(i,64)}><TextureIcon itemKey={s.itemKey} itemName={s.itemName} size={30}/><span className="qty">{s.quantity}</span></button>:<div key={i} className="inv-slot"/>)}</div>
+   <p className="loot-empty">Klik na stos = wyjmij do ekwipunku.</p>
+   {note&&<div className="inv-note">{note}</div>}
+   <div className="inv-foot"><span>Maks. 64 sztuki na stos.</span><div className="chest-actions"><button className="inv-close" onClick={onDeposit}>WŁÓŻ Z EKWIPUNKU</button><button className="inv-close" onClick={onClose}>ZAMKNIJ</button></div></div>
+  </div></div>;
+}
+function LootModal({view,onClose}:{view:ChestView;onClose:()=>void}){
+ return <div className="mmo-modal-bg" onClick={onClose}><div className="inv loot-modal" onClick={e=>e.stopPropagation()}>
+  <div className="inv-head"><div><small>ŁUP / SKRZYNIA</small><h2>{view.name}</h2></div><button onClick={onClose}>×</button></div>
+  {view.empty?<p className="loot-empty">Ta skrzynia jest już pusta. Ktoś był tu przed Tobą.</p>:<>
+   <div className="loot-list">{view.loot.map((l,i)=><div className="loot-line" key={i}><TextureIcon itemKey={l.itemKey} itemName={l.itemName} size={34}/><b>{l.itemName}</b><span>×{l.quantity}</span></div>)}</div>
+   {(view.mcoins||view.xp)?<div className="loot-bonus">{view.mcoins?<span><Coins size={14}/> +{view.mcoins} MCOIN</span>:null}{view.xp?<span>+{view.xp} XP</span>:null}</div>:null}
+   <p className="loot-empty">Łup trafił do ekwipunku.</p>
+  </>}
+  <div className="inv-foot"><span>Skrzynie można otworzyć tylko raz.</span><button className="inv-close" onClick={onClose}>ZAMKNIJ</button></div>
+ </div></div>;
+}
+function Interior({building,opened,onChest,onTalk,onClose}:{building:Building;opened:string[];onChest:(id:string)=>void;onTalk:()=>void;onClose:()=>void}){
+ const npc=NPCS.find(n=>n.id===building.npc);
+ return <div className="mmo-modal-bg interior-bg" onClick={onClose}><div className="interior" onClick={e=>e.stopPropagation()}>
+  <div className="inv-head"><div><small>WNĘTRZE BUDYNKU</small><h2>{building.name}</h2></div><button onClick={onClose}>×</button></div>
+  <div className={'interior-room '+building.bg}>
+   <div className="room-wall"/>
+   <div className="room-floor"/>
+   <div className="room-window"><i/><i/><i/></div>
+   <div className="room-torch"><Flame size={15}/></div>
+   <div className="room-shelf"><i/><i/><i/><i/></div>
+   {npc&&<button className="room-npc" onClick={onTalk}><span className="room-npc-head">{(npc.name||'?').slice(0,1)}</span><span><b>{npc.name}</b><small>POROZMAWIAJ</small></span></button>}
+   <div className="room-chests">{building.chests.map(id=>{const ch=CHESTS.find(c=>c.id===id);const open=opened.includes(id);return <button key={id} className={'room-chest'+(open?' open':'')} onClick={()=>onChest(id)} disabled={open} title={ch?.name}><i/><span>{open?'PUSTA':(ch?.name||'Skrzynia')}</span></button>})}</div>
+  </div>
+  <p className="interior-desc">{building.desc}</p>
+  <div className="inv-foot"><span>Skrzynie otwierają się tylko raz. Wyjdź, aby wrócić do świata.</span><button className="inv-close" onClick={onClose}>WYJDŹ</button></div>
+ </div></div>;
+}
 const SPAWN={x:12,y:14};
-function startPos(u:{x:number;y:number}){const x=Number(u.x),y=Number(u.y);if(!Number.isFinite(x)||!Number.isFinite(y)||x<2||y<2||x>SIZE-3||y>SIZE-3)return {...SPAWN};const t=tileAt(Math.round(x),Math.round(y));return t==='water'||t==='bank'||t==='house'?{...SPAWN}:{x,y}}
+function startPos(u:{x:number;y:number}){
+ const x=Number(u.x),y=Number(u.y);
+ if(!Number.isFinite(x)||!Number.isFinite(y))return {...SPAWN};
+ if(isMine(x,y)){const t=tileAt(Math.round(x),Math.round(y));return t==='minewall'?{...MINE_SPAWN}:{x,y}}
+ if(x<2||y<2||x>SIZE-3||y>SIZE-3)return {...SPAWN};
+ const t=tileAt(Math.round(x),Math.round(y));return t==='water'||t==='bank'||t==='house'||t==='mineentry'?{...SPAWN}:{x,y}
+}
 function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;inventory:Item[];onMove:(x:number,y:number)=>void;onRefresh:()=>void}){
- const canvas=useRef<HTMLCanvasElement>(null),pos=useRef(startPos(user)),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>({}),direction=useRef({x:0,y:1});
- const [coords,setCoords]=useState(startPos(user)),[blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]);
+ const initial=startPos(user);
+ const canvas=useRef<HTMLCanvasElement>(null),pos=useRef(initial),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>({}),direction=useRef({x:0,y:1});
+ const [coords,setCoords]=useState(initial),[blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]);
  const [selected,setSelected]=useState(0),[bagOpen,setBagOpen]=useState(false);
  const [target,setTarget]=useState<{x:number;y:number}|null>(null),[hint,setHint]=useState(''),[joyVisual,setJoyVisual]=useState({x:0,y:0}),[fullscreen,setFullscreen]=useState(false);
  const [hotbar,setHotbar]=useState<(string|null)[]>(()=>{try{return JSON.parse(localStorage.getItem('ms_hotbar')||'null')||['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}catch{return ['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}});
- const lastSave=useRef(0),lastHud=useRef(0),pointer=useRef<{point:{x:number;y:number};timer:number|null;mined:boolean}|null>(null);
- useEffect(()=>{pos.current=startPos(user);setCoords(startPos(user))},[user.x,user.y]);
+ const [done,setDone]=useState<string[]>([]),[recipes,setRecipes]=useState<string[]>([]),[npc,setNpc]=useState<typeof NPCS[number]|null>(null);
+ const [openedChests,setOpenedChests]=useState<string[]>([]),[building,setBuilding]=useState<Building|null>(null),[chestView,setChestView]=useState<ChestView|null>(null);
+ const [hp,setHp]=useState(Math.max(1,user.health||100)),[online,setOnline]=useState<PlayerMarker[]>([]),[dead,setDead]=useState(false),[hurt,setHurt]=useState(0);
+ const hpRef=useRef(hp),onlineRef=useRef<PlayerMarker[]>([]),openedRef=useRef<string[]>([]),mobsRef=useRef<MobState[]>(MOB_SPAWNS.map(spawnMob)),effectsRef=useRef<FloatEffect[]>([]);
+ const swingRef=useRef(0),hurtRef=useRef(0),lastAttack=useRef(0),deadRef=useRef(false),lastSave=useRef(0),lastHud=useRef(0),lastHpSync=useRef(0),lastRegen=useRef(0),lastPresence=useRef(0);
+ const pointer=useRef<{point:{x:number;y:number};timer:number|null;mined:boolean;mode:'mine'|'interact'|'npc'|'mob'}|null>(null);
+ hpRef.current=hp; onlineRef.current=online; openedRef.current=openedChests;
  useEffect(()=>{api<{blocks:WorldBlock[];removed:{x:number;y:number}[]}>('/game/world',token).then(d=>{setBlocks(d.blocks);setRemoved(d.removed)}).catch(()=>{})},[token]);
  useEffect(()=>{localStorage.setItem('ms_hotbar',JSON.stringify(hotbar))},[hotbar]);
- const [done,setDone]=useState<string[]>([]),[recipes,setRecipes]=useState<string[]>([]),[npc,setNpc]=useState<typeof NPCS[number]|null>(null);
- useEffect(()=>{api<{done:string[];recipes:string[]}>('/game/progress',token).then(d=>{setDone(d.done);setRecipes(d.recipes)}).catch(()=>{})},[token]);
+ useEffect(()=>{api<{done:string[];recipes:string[];chests?:string[]}>('/game/progress',token).then(d=>{setDone(d.done);setRecipes(d.recipes);setOpenedChests(d.chests||[])}).catch(()=>{})},[token]);
+ useEffect(()=>{
+  let alive=true;
+  const tick=()=>{
+   const p=pos.current;
+   api('/game/presence',token,{method:'POST',body:JSON.stringify({x:p.x,y:p.y,zone:zoneAt(p.x,p.y)})}).catch(()=>{});
+   api<{players:PlayerMarker[]}>('/game/players',token).then(d=>{if(alive)setOnline(d.players||[])}).catch(()=>{});
+  };
+  tick();const id=window.setInterval(tick,5000);
+  return()=>{alive=false;clearInterval(id)};
+ },[token]);
  const marksRef=useRef<Record<string,boolean>>({});
  useEffect(()=>{marksRef.current=Object.fromEntries(NPCS.map(n=>[n.id,QUESTS.some(q=>q.npc===n.id&&!done.includes(q.key)&&(!q.after||done.includes(q.after)))]))},[done]);
  const craft=async(ing:Record<string,number>)=>{try{const r=await api<any>('/game/craft',token,{method:'POST',body:JSON.stringify({ingredients:ing})});if(r.discovered)setRecipes(v=>[...v,r.recipe]);onRefresh();return r.discovered?'Odkryto recepturę: '+r.name+'! (+25 XP)':'Wytworzono: '+r.name}catch(e){return (e as Error).message}};
@@ -135,42 +204,131 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  const count=(key:string|null)=>key?inventory.find(i=>i.itemKey===key)?.quantity||0:0;
  const name=(key:string|null)=>inventory.find(i=>i.itemKey===key)?.itemName||BLOCKS.find(b=>b.key===key)?.name||'Pusty slot';
  const selectedKey=hotbar[selected];
+ const weaponDmg=(WEAPON_DAMAGE as any)[selectedKey||'fist']||1;
  const remSet=useMemo(()=>new Set(removed.map(b=>b.x+','+b.y)),[removed]);
  const resAt=(x:number,y:number)=>remSet.has(x+','+y)?null:resourceAt(x,y);
- const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||t==='house'||!!resAt(x,y)||NPCS.some(n=>n.x===x&&n.y===y)};
+ const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||t==='house'||t==='minewall'||t==='mineentry'||!!resAt(x,y)||CHESTS.some((c:any)=>c.x===x&&c.y===y)||NPCS.some(n=>n.x===x&&n.y===y)};
+ const mobBlocked=(x:number,y:number)=>{const t=tileAt(Math.round(x),Math.round(y));return t==='water'||t==='bank'||t==='house'||t==='minewall'||t==='mineentry'||!!resAt(Math.round(x),Math.round(y))};
  const cellAt=(clientX:number,clientY:number)=>{const c=canvas.current;if(!c)return null;const r=c.getBoundingClientRect(),sx=(clientX-r.left)*c.width/r.width,sy=(clientY-r.top)*c.height/r.height,camX=(pos.current.x+.5)*32-c.width/2,camY=(pos.current.y+.5)*32-c.height/2;return{x:Math.floor((sx+camX)/32),y:Math.floor((sy+camY)/32)}};
- const doMine=async(p:{x:number;y:number})=>{try{const r=await api<{name:string;qty:number}>('/game/world/mine',token,{method:'POST',body:JSON.stringify({...p,px:pos.current.x,py:pos.current.y})});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('+'+r.qty+' '+r.name)}catch(e){setHint((e as Error).message)}};
+ const addEffect=(x:number,y:number,text:string,color:string)=>effectsRef.current.push({x,y,text,color,born:performance.now()});
+ const savePos=async(x:number,y:number)=>{pos.current={x,y};setCoords({x,y});onMove(x,y);try{await api('/game/position',token,{method:'PUT',body:JSON.stringify({x,y})})}catch{}};
+ const syncHp=(value:number)=>{const now=performance.now();if(now-lastHpSync.current>1400){lastHpSync.current=now;api('/game/player/state',token,{method:'PUT',body:JSON.stringify({health:value,hunger:user.hunger,energy:user.energy})}).catch(()=>{})}};
+ const enterMine=()=>{if(isMine(pos.current.x,pos.current.y)){setHint('Już jesteś w kopalni');return}const d=mineDoor();if(Math.abs(pos.current.x-d.x)+Math.abs(pos.current.y-d.y)>7){setHint('Podejdź do wejścia kopalni');return}savePos(MINE_SPAWN.x,MINE_SPAWN.y);setTarget(null);setHint('Kopalnia: wchodzisz coraz głębiej. Uważaj na potwory i szukaj skrzyń!')};
+ const exitMine=()=>{if(!isMine(pos.current.x,pos.current.y))return;savePos(MINE_RETURN.x,MINE_RETURN.y);setTarget(null);setHint('Wróciłeś do wioski.')};
+ const openChest=async(ch:any)=>{if(openedChests.includes(ch.id)){setChestView({name:ch.name,loot:[],empty:true});return}try{const r=await api<{loot:LootLine[];mcoins:number;xp:number}>('/game/chest/open',token,{method:'POST',body:JSON.stringify({id:ch.id,px:pos.current.x,py:pos.current.y})});setOpenedChests(v=>v.includes(ch.id)?v:[...v,ch.id]);setChestView({name:ch.name,loot:r.loot||[],mcoins:r.mcoins,xp:r.xp});onRefresh()}catch(e){setChestView({name:ch.name,loot:[],empty:true});setHint((e as Error).message)}};
+ const openBuilding=(b:Building)=>{const d=buildingDoor(b);if(!d)return;if(Math.abs(pos.current.x-d.x)+Math.abs(pos.current.y-d.y)>5.5){setHint('Podejdź do drzwi budynku');return}setBuilding(b)};
+ const hurtPlayer=(dmg:number)=>{if(deadRef.current)return;hurtRef.current=performance.now();setHurt(hurtRef.current);const next=Math.max(0,hpRef.current-dmg);hpRef.current=next;setHp(next);addEffect(pos.current.x,pos.current.y,'-'+dmg,'#ff6b6b');syncHp(next);if(next<=0){deadRef.current=true;setDead(true);window.setTimeout(()=>{pos.current={...SPAWN};setCoords({...SPAWN});hpRef.current=100;setHp(100);deadRef.current=false;setDead(false);setHint('Zginąłeś! Odrodziłeś się we wsi.');api('/game/position',token,{method:'PUT',body:JSON.stringify(SPAWN)}).catch(()=>{});api('/game/player/state',token,{method:'PUT',body:JSON.stringify({health:100,hunger:user.hunger,energy:user.energy})}).catch(()=>{});onRefresh()},1900)}};
+ const attackMob=async(m:MobState)=>{if(!m.alive||deadRef.current)return;const dist=Math.abs(m.x-pos.current.x)+Math.abs(m.y-pos.current.y);if(dist>3.6){setHint('Podejdź bliżej, aby zaatakować');return}const now=performance.now();if(now-lastAttack.current<300)return;lastAttack.current=now;swingRef.current=now;try{const r=await api<any>('/game/combat/attack',token,{method:'POST',body:JSON.stringify({mobId:m.id,mx:m.x,my:m.y,px:pos.current.x,py:pos.current.y,weapon:selectedKey||'fist'})});m.hp=r.hp;m.hit=performance.now();addEffect(m.x,m.y,'-'+r.damage+(r.crit?'!':''),r.crit?'#ffe066':'#fff');if(r.killed){m.alive=false;m.respawn=performance.now()+25000;addEffect(m.x,m.y,'Pokonany!','#a8e879');setHint(r.loot?.length?'Łup: '+r.loot.map((l:any)=>l.itemName+' x'+l.quantity).join(', '):'Potwór pokonany! +'+r.xp+' XP');onRefresh()}}catch(e){setHint((e as Error).message)}};
+ const nearestMob=()=>{let best:MobState|null=null,bd=4;for(const m of mobsRef.current){if(!m.alive)continue;const d=Math.abs(m.x-pos.current.x)+Math.abs(m.y-pos.current.y);if(d<bd){bd=d;best=m}}return best};
+ const interactNearest=()=>{const p=pos.current;const chest=CHESTS.find((c:any)=>c.x!==undefined&&Math.abs(c.x-p.x)+Math.abs(c.y-p.y)<=3);if(chest){openChest(chest);return true}const b=BUILDINGS.find((b:any)=>{const d=buildingDoor(b);return d&&Math.abs(d.x-p.x)+Math.abs(d.y-p.y)<=5});if(b){openBuilding(b);return true}if(isMine(p.x,p.y)){if(Math.abs(MINE_EXIT.x-p.x)+Math.abs(MINE_EXIT.y-p.y)<=1.6){exitMine();return true}return false}const d=mineDoor();if(Math.abs(d.x-p.x)+Math.abs(d.y-p.y)<=7){enterMine();return true}return false};
+ const primaryAction=()=>{if(deadRef.current)return;const m=nearestMob();if(m){attackMob(m);return}if(interactNearest())return;doMine({x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)})};
+ const doMine=async(p:{x:number;y:number})=>{try{const r=await api<{name:string;qty:number}>('/game/world/mine',token,{method:'POST',body:JSON.stringify({...p,px:pos.current.x,py:pos.current.y})});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('+'+r.qty+' '+r.name);addEffect(p.x,p.y,'+'+r.qty+' '+r.name,'#a8e879')}catch(e){setHint((e as Error).message)}};
  const doPlace=async(p:{x:number;y:number})=>{if(!selectedKey){setHint('Wybierz blok na pasku podręcznym');return}if(blocked(p.x,p.y)){setHint('Nie można budować na tym polu');return}if(!count(selectedKey)){setHint('Nie masz już tego bloku');return}if(blocks.some(b=>b.x===p.x&&b.y===p.y)){setHint('To miejsce jest zajęte');return}try{await api('/game/world/place',token,{method:'POST',body:JSON.stringify({...p,itemKey:selectedKey})});setBlocks(v=>[...v,{...p,blockKey:selectedKey}]);onRefresh();setHint('Postawiono: '+name(selectedKey))}catch(e){setHint((e as Error).message)}};
- const onWorldDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{if(bagOpen)return;const p=cellAt(e.clientX,e.clientY);if(!p)return;pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},420),mined:false};setTarget(p);e.currentTarget.setPointerCapture(e.pointerId)};
- const onWorldUp=()=>{const p=pointer.current;if(!p)return;if(p.timer)window.clearTimeout(p.timer);if(!p.mined){const n=NPCS.find(n=>n.x===p.point.x&&n.y===p.point.y);if(n){Math.abs(n.x-pos.current.x)+Math.abs(n.y-pos.current.y)>5?setHint('Podejdź bliżej: '+n.name):setNpc(n)}else doPlace(p.point)}pointer.current=null};
+ const onWorldDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{
+  if(bagOpen||building||chestView||deadRef.current)return;
+  const p=cellAt(e.clientX,e.clientY);if(!p)return;
+  const mob=mobsRef.current.find(m=>m.alive&&Math.abs(m.x-p.x)<1.4&&Math.abs(m.y-p.y)<1.4);
+  if(mob){attackMob(mob);setTarget(p);e.currentTarget.setPointerCapture(e.pointerId);pointer.current={point:p,timer:null,mined:true,mode:'mob'};return}
+  pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},420),mined:false,mode:'mine'};
+  setTarget(p);e.currentTarget.setPointerCapture(e.pointerId);
+ };
+ const onWorldUp=()=>{
+  const p=pointer.current;if(!p)return;
+  if(p.timer)window.clearTimeout(p.timer);
+  if(!p.mined){
+   const chest=CHESTS.find((c:any)=>c.x===p.point.x&&c.y===p.point.y);
+   const b=buildingAt(p.point.x,p.point.y);
+   const n=NPCS.find(n=>n.x===p.point.x&&n.y===p.point.y);
+   if(chest){openChest(chest)}
+   else if(b){openBuilding(b)}
+   else if(tileAt(p.point.x,p.point.y)==='mineentry'){enterMine()}
+   else if(n){Math.abs(n.x-pos.current.x)+Math.abs(n.y-pos.current.y)>5?setHint('Podejdź bliżej: '+n.name):setNpc(n)}
+   else doPlace(p.point);
+  }
+  pointer.current=null;
+ };
  const joystickMove=(e:React.PointerEvent<HTMLDivElement>)=>{const r=e.currentTarget.getBoundingClientRect(),dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2),len=Math.max(1,Math.hypot(dx,dy)),mag=Math.min(1,len/(r.width*.34));joy.current={x:dx/len*mag,y:dy/len*mag};setJoyVisual(joy.current)};
  const joystickStart=(e:React.PointerEvent<HTMLDivElement>)=>{e.currentTarget.setPointerCapture(e.pointerId);joystickMove(e)};
  const joystickEnd=()=>{joy.current={x:0,y:0};setJoyVisual({x:0,y:0})};
+ useEffect(()=>{const end=()=>{joy.current={x:0,y:0};setJoyVisual({x:0,y:0});keys.current={}};window.addEventListener('pointerup',end);window.addEventListener('pointercancel',end);window.addEventListener('blur',end);return()=>{window.removeEventListener('pointerup',end);window.removeEventListener('pointercancel',end);window.removeEventListener('blur',end)}},[]);
  const toggleFullscreen=async()=>{try{if(!document.fullscreenElement){const el=canvas.current?.closest('.mmo-shell') as HTMLElement|null;if(el)await el.requestFullscreen();else await document.documentElement.requestFullscreen();setFullscreen(true)}else{await document.exitFullscreen();setFullscreen(false)}}catch{setHint('Pełny ekran nie jest dostępny')}};
  useEffect(()=>{const onFs=()=>setFullscreen(Boolean(document.fullscreenElement));document.addEventListener('fullscreenchange',onFs);return()=>document.removeEventListener('fullscreenchange',onFs)},[]);
- useEffect(()=>{const down=(e:KeyboardEvent)=>{const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){e.preventDefault();keys.current[k]=true}if(k>='1'&&k<='9'&&!bagOpen)setSelected(Number(k)-1);if(k==='e'){e.preventDefault();setBagOpen(v=>!v)}if(k==='escape')setBagOpen(false)};const up=(e:KeyboardEvent)=>{keys.current[e.key.toLowerCase()]=false};window.addEventListener('keydown',down);window.addEventListener('keyup',up);return()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up)}},[bagOpen]);
+ useEffect(()=>{const down=(e:KeyboardEvent)=>{const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){e.preventDefault();keys.current[k]=true}if(k>='1'&&k<='9'&&!bagOpen)setSelected(Number(k)-1);if(k==='e'){e.preventDefault();setBagOpen(v=>!v)}if(k==='f'||k===' '){e.preventDefault();primaryAction()}if(k==='escape'){setBagOpen(false);setNpc(null);setBuilding(null);setChestView(null)}};const up=(e:KeyboardEvent)=>{keys.current[e.key.toLowerCase()]=false};window.addEventListener('keydown',down);window.addEventListener('keyup',up);return()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up)}},[bagOpen,selectedKey,openedChests,building,chestView]);
  useEffect(()=>{
   const c=canvas.current,ctx=c?.getContext('2d');if(!c||!ctx)return;let raf=0,last=0;
   const frame=(time:number)=>{
-   const dt=Math.min((time-last)/16.67,2);last=time;if(!Number.isFinite(pos.current.x)||!Number.isFinite(pos.current.y))pos.current={...SPAWN};
+   const dt=Math.min((time-last)/16.67,2);last=time;
+   if(!Number.isFinite(pos.current.x)||!Number.isFinite(pos.current.y))pos.current={...SPAWN};
    const k=keys.current,j=joy.current;let dx=j.x+(k.d||k.arrowright?1:0)-(k.a||k.arrowleft?1:0),dy=j.y+(k.s||k.arrowdown?1:0)-(k.w||k.arrowup?1:0),len=Math.hypot(dx,dy);
    if(len>1){dx/=len;dy/=len}
-   if(len>.08){const nx=pos.current.x+dx*.075*dt,ny=pos.current.y+dy*.075*dt;if(!blocked(Math.round(nx),Math.round(pos.current.y)))pos.current.x=Math.max(2,Math.min(SIZE-3,nx));if(!blocked(Math.round(pos.current.x),Math.round(ny)))pos.current.y=Math.max(2,Math.min(SIZE-3,ny));direction.current=Math.abs(dx)>Math.abs(dy)?{x:Math.sign(dx),y:0}:{x:0,y:Math.sign(dy)}}
-   const px=pos.current.x,py=pos.current.y,camX=px*32-c.width/2,camY=py*32-c.height/2,minX=Math.floor(camX/32)-1,minY=Math.floor(camY/32)-1;
-   drawScene(ctx,c,{camX,camY,time,remSet,blocks,target,walking:len>.08,dir:direction.current,name:user.minecraftUsername||'Wędrowiec',marks:marksRef.current,px,py,skin:skinImage(user.minecraftUsername||'Steve')});
+   if(len>.08&&!deadRef.current){
+    const bounds=boundsFor(pos.current.x,pos.current.y);
+    const nx=pos.current.x+dx*.075*dt,ny=pos.current.y+dy*.075*dt;
+    if(!blocked(Math.round(nx),Math.round(pos.current.y)))pos.current.x=Math.max(bounds.minX,Math.min(bounds.maxX,nx));
+    if(!blocked(Math.round(pos.current.x),Math.round(ny)))pos.current.y=Math.max(bounds.minY,Math.min(bounds.maxY,ny));
+    direction.current=Math.abs(dx)>Math.abs(dy)?{x:Math.sign(dx),y:0}:{x:0,y:Math.sign(dy)};
+   }
+   const px=pos.current.x,py=pos.current.y,inMine=isMine(px,py);
+   // prosta AI potworów: budzą się, gdy podejdziesz, i gonią Cię po kopalni
+   if(inMine&&!deadRef.current){
+    for(const m of mobsRef.current){
+     if(!m.alive){if(m.respawn&&time>m.respawn){m.alive=true;m.hp=m.maxHp;m.x=m.sx;m.y=m.sy;m.nextAttack=0}continue}
+     const d=Math.abs(m.x-px)+Math.abs(m.y-py);
+     if(d>9)continue;
+     if(d>=.8){
+      const ax=Math.sign(px-m.x)||0,ay=Math.sign(py-m.y)||0,step=m.speed*5*dt;
+      const mx=m.x+ax*step,my=m.y+ay*step;
+      if(!mobBlocked(mx,m.y))m.x=mx;
+      if(!mobBlocked(m.x,my))m.y=my;
+      m.dirX=ax;m.dirY=ay;
+     }
+     if(d<1.5&&time>m.nextAttack){m.nextAttack=time+1150;m.hit=time;hurtPlayer(m.dmg)}
+    }
+   }
+   effectsRef.current=effectsRef.current.filter(e=>time-e.born<950);
+   if(time-lastRegen.current>5000){lastRegen.current=time;if(!deadRef.current&&hpRef.current<100){const nv=Math.min(100,hpRef.current+3);hpRef.current=nv;setHp(nv)}}
+   const camX=px*32-c.width/2,camY=py*32-c.height/2;
+   drawScene(ctx,c,{camX,camY,time,remSet,blocks,target,walking:len>.08,dir:direction.current,name:user.minecraftUsername||'Wędrowiec',marks:marksRef.current,px,py,skin:skinImage(user.minecraftUsername||'Steve'),mobs:mobsRef.current,chests:CHESTS,players:(onlineRef.current||[]).filter(p=>zoneAt(p.x,p.y)===zoneAt(px,py)),effects:effectsRef.current,swingAt:swingRef.current,hurtAt:hurtRef.current});
    if(time-lastHud.current>450){setCoords({x:Math.round(px),y:Math.round(py)});lastHud.current=time}
    if(len>.08&&time-lastSave.current>1300){onMove(Math.round(px),Math.round(py));lastSave.current=time}
+   if(time-lastPresence.current>6000){lastPresence.current=time;api('/game/presence',token,{method:'POST',body:JSON.stringify({x:Math.round(px),y:Math.round(py),zone:zoneAt(px,py)})}).catch(()=>{})}
    raf=requestAnimationFrame(frame);
   };
   raf=requestAnimationFrame(frame);return()=>cancelAnimationFrame(raf);
- },[blocks,removed,remSet,target,user.minecraftUsername,onMove]);
+ },[blocks,removed,remSet,target,user.minecraftUsername,onMove,token]);
+ const inMine=isMine(coords.x,coords.y);
+ const nearDoor=!inMine&&Math.abs(pos.current.x-mineDoor().x)+Math.abs(pos.current.y-mineDoor().y)<=7;
+ const nearExit=inMine&&Math.abs(pos.current.x-MINE_EXIT.x)+Math.abs(pos.current.y-MINE_EXIT.y)<=1.6;
+ const nearbyChest=CHESTS.find((c:any)=>c.x!==undefined&&Math.abs(c.x-pos.current.x)+Math.abs(c.y-pos.current.y)<=3);
+ const nearbyBuilding=BUILDINGS.find((b:any)=>{const d=buildingDoor(b);return !!d&&Math.abs(d.x-pos.current.x)+Math.abs(d.y-pos.current.y)<=5.5});
  return <section className="mmo-shell rpg2d-shell">
-  <div className="mmo-topline"><div><span className="mmo-zone-dot"/> ZIELONE DOLINY <small>• WIOSKA WĘDROWCÓW</small></div><div className="mmo-coords">X: {coords.x}　Y: {coords.y}</div></div>
-  <div className="mmo-scene rpg2d-scene"><div className="mc-hud"><div className="mc-hud-player"><b>{user.minecraftUsername||'Wędrowiec'}</b><span>♥ {user.health}%</span><i><em style={{width:Math.max(0,Math.min(100,user.health))+'%'}}/></i></div><div className="mc-hud-bars"><span>♥ {user.health}</span><span>🍗 {user.hunger}</span><span>⚡ {user.energy}</span><span>★ {user.experience} XP</span></div></div><button className="fullscreen-toggle" onClick={toggleFullscreen} title="Pełny ekran">{fullscreen?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button><canvas ref={canvas} width={960} height={540} className="mmo-canvas rpg2d-canvas" onPointerDown={onWorldDown} onPointerUp={onWorldUp} onPointerCancel={onWorldUp}/><div className="scene-vignette"/><div className="joystick-area" onPointerDown={joystickStart} onPointerMove={e=>{if(e.buttons)joystickMove(e)}} onPointerUp={joystickEnd} onPointerCancel={joystickEnd}><div className="joy-ring"><div className="joy-knob" style={{transform:`translate(${joyVisual.x*27}px,${joyVisual.y*27}px)`}}/></div></div><div className="scene-help">WSAD / JOYSTICK • PRZYTRZYMAJ, ABY ZBIERAĆ</div><button className="bag-open" onClick={()=>setBagOpen(true)}><Backpack size={17}/> EKWIPUNEK</button><button className="action-button" onPointerDown={e=>{e.preventDefault();const p={x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)};pointer.current={point:p,timer:window.setTimeout(()=>{if(pointer.current){pointer.current.mined=true;doMine(p)}},420),mined:false}}} onPointerUp={e=>{e.preventDefault();onWorldUp()}} onPointerLeave={onWorldUp}><Pickaxe size={22}/><small>AKCJA</small></button></div>
-  <div className="mmo-hotbar-wrap"><div className="hotbar-caption"><span><Package size={13}/> PASEK PODRĘCZNY</span><span>WYBIERZ SLOT 1–9</span></div><div className="mmo-hotbar">{hotbar.map((key,i)=><button key={i} className={'hot-slot '+(selected===i?'chosen':'')} onClick={()=>setSelected(i)}><small>{i+1}</small><b className="hot-slot-texture">{key?<TextureIcon itemKey={key} itemName={name(key)} size={30}/>:<span className="empty-slot-plus">+</span>}</b><span>{key?count(key):''}</span></button>)}</div><div className="selected-item">{selectedKey?name(selectedKey):'Pusty slot'} <span>{selectedKey?'ILOŚĆ: '+count(selectedKey):'Otwórz ekwipunek, aby przypisać przedmiot'}</span></div></div>
+  <div className="mmo-topline"><div><span className="mmo-zone-dot"/>{inMine?'KOPALNIA GŁĘBIN':'ZIELONE DOLINY'} <small>• {inMine?'NIEBEZPIECZNE PODZIEMIA':'WIOSKA WĘDROWCÓW'}</small></div><div className="mmo-coords"><Users size={12}/> {online.length} ONLINE　X: {coords.x}　Y: {coords.y}</div></div>
+  <div className="mmo-scene rpg2d-scene">
+   <div className="mc-hud">
+    <div className="mc-hud-player"><b>{user.minecraftUsername||'Wędrowiec'}</b><span>♥ {Math.round(hp)}%</span><i><em style={{width:Math.max(0,Math.min(100,hp))+'%'}}/></i></div>
+    <div className="mc-hud-bars"><span>♥ {Math.round(hp)}</span><span>🍗 {user.hunger}</span><span>⚡ {user.energy}</span><span>★ {user.experience} XP</span><span><Swords size={12}/> {weaponDmg} DMG</span>{inMine?<span className="mine-tag"><Pickaxe size={12}/> KOPALNIA</span>:null}</div>
+   </div>
+   <button className="fullscreen-toggle" onClick={toggleFullscreen} title="Pełny ekran">{fullscreen?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
+   <canvas ref={canvas} width={960} height={540} className="mmo-canvas rpg2d-canvas" onPointerDown={onWorldDown} onPointerUp={onWorldUp} onPointerCancel={onWorldUp}/>
+   <div className="scene-vignette"/>
+   <div className="joystick-area" onPointerDown={joystickStart} onPointerMove={e=>{if(e.buttons)joystickMove(e)}} onPointerUp={joystickEnd} onPointerCancel={joystickEnd}><div className="joy-ring"><div className="joy-knob" style={{transform:`translate(${joyVisual.x*27}px,${joyVisual.y*27}px)`}}/></div></div>
+   <div className="scene-help">WSAD / JOYSTICK • KLIK = AKCJA • F = ATAK / INTERAKCJA</div>
+   <div className="context-actions">
+    {nearExit?<button className="context-button" onClick={exitMine}><DoorOpen size={16}/> WYJDŹ Z KOPALNI</button>:null}
+    {nearDoor?<button className="context-button" onClick={enterMine}><Pickaxe size={16}/> WEJDŹ DO KOPALNI</button>:null}
+    {nearbyChest?<button className="context-button chest" onClick={()=>openChest(nearbyChest)}><Package size={16}/> OTWÓRZ SKRZYNIĘ</button>:null}
+    {nearbyBuilding?<button className="context-button" onClick={()=>openBuilding(nearbyBuilding)}><DoorOpen size={16}/> WEJDŹ DO: {nearbyBuilding.name}</button>:null}
+   </div>
+   <button className="bag-open" onClick={()=>setBagOpen(true)}><Backpack size={17}/> EKWIPUNEK</button>
+   <button className="action-button" onPointerDown={e=>{e.preventDefault();primaryAction()}} title="Atak / interakcja / wydobycie"><Crosshair size={22}/><small>AKCJA</small></button>
+  </div>
+  <div className="mmo-hotbar-wrap"><div className="hotbar-caption"><span><Package size={13}/> PASEK PODRĘCZNY</span><span>{selectedKey&&(WEAPON_DAMAGE as any)[selectedKey]?'BROŃ: '+weaponDmg+' DMG':'WYBIERZ SLOT 1–9'}</span></div><div className="mmo-hotbar">{hotbar.map((key,i)=><button key={i} className={'hot-slot '+(selected===i?'chosen':'')} onClick={()=>setSelected(i)}><small>{i+1}</small><b className="hot-slot-texture">{key?<TextureIcon itemKey={key} itemName={name(key)} size={30}/>:<span className="empty-slot-plus">+</span>}</b><span>{key?count(key):''}</span></button>)}</div><div className="selected-item">{selectedKey?name(selectedKey):'Pusty slot'} <span>{selectedKey?'ILOŚĆ: '+count(selectedKey):'Otwórz ekwipunek, aby przypisać przedmiot'}</span></div></div>
   {hint&&<div className="game-hint" onAnimationEnd={()=>setHint('')}>{hint}</div>}
   {bagOpen&&<Inventory nick={user.minecraftUsername} inventory={inventory} hotbar={hotbar} selected={selected} onSelect={setSelected} onAssign={(key,slot)=>{const next=[...hotbar];next[slot]=key;setHotbar(next);setSelected(slot);setHint('Przypisano do slotu '+(slot+1))}} recipes={recipes} onCraft={craft} onClose={()=>setBagOpen(false)}/>}
   {npc&&<NpcDialog npc={npc} inventory={inventory} done={done} onTurn={turnIn} onClose={()=>setNpc(null)}/>}
+  {building&&<Interior building={building} opened={openedChests} onChest={(id)=>{const ch=CHESTS.find(c=>c.id===id);if(ch)openChest(ch)}} onTalk={()=>{const n=NPCS.find(n=>n.id===building.npc);setBuilding(null);if(n)setNpc(n)}} onClose={()=>setBuilding(null)}/>}
+  {chestView&&<LootModal view={chestView} onClose={()=>setChestView(null)}/>}
+  {dead&&<div className="death-overlay"><Skull size={54}/><h2>ZGINĄŁEŚ</h2><p>Za chwilę odrodzisz się we wsi…</p></div>}
  </section>;
 }
 function App(){
