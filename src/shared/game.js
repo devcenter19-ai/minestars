@@ -7,7 +7,12 @@ export const WORLD_SEED = 20260607;
 export const seeded = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
 export const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
-const inMount = (x, y) => x >= 44 && x <= 90 && y >= 6 && y <= 50;
+// Góry: nieregularny masyw z poszarpanym brzegiem, zawsze obejmuje wejście do kopalni.
+const inMount = (x, y) => {
+  if (x >= 41 && x <= 52 && y >= 13 && y <= 23) return true;
+  const d = Math.hypot((x - 68) / 29, (y - 28) / 26) + (hash(Math.floor(x / 3), Math.floor(y / 3)) - .5) * .55 + (hash(x, y) - .5) * .12;
+  return d < 1 && x >= 38 && x <= 98 && y >= 3 && y <= 54;
+};
 
 /* ---------- Biomy ---------- */
 // Klimat liczony z kilku niskoczęstotliwościowych fal – tanio i deterministycznie.
@@ -25,7 +30,7 @@ export function biome(x, y) {
   // Krainy fabularne mają stałe regiony, żeby wioski zawsze pasowały do otoczenia.
   if (x > 188 && y > 162 && y < 218) return 'cherry';
   if (x < 92 && y > 148) return 'snowy';
-  if (x > 118 && x < 192 && y < 82) return 'desert';
+  if (x > 118 && x < 192 && y < 82 && Math.hypot((x - 160) / 24, (y - 38) / 30) + (hash(Math.floor(x / 4), Math.floor(y / 4)) - .5) * .5 + (hash(x, y) - .5) * .1 < 1) return 'desert';
   if (x < 104 && y > 84 && y < 142 && m > .05) return 'swamp';
   if (t > 1.05 && m < -.25) return 'savanna';
   if (m > .55 && t < .15) return 'dark_forest';
@@ -134,6 +139,21 @@ const structShift = (bx, by) => {
   if (best === null || bd > 14) return { dx: 0, dy: 0 };
   return { dx: STRUCTS[best].x - BASE_STRUCTS[best].x, dy: STRUCTS[best].y - BASE_STRUCTS[best].y };
 };
+// Wysokość gór: gładki szum + odległość od środka masywu. Wyżej = ciemniejsze piętro.
+const vnoise = (x, y) => {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+};
+export const mountainTier = (x, y) => {
+  if (!inMount(x, y)) return 0;
+  // Płaski plac przed wejściem do kopalni (żeby budynek stał równo).
+  if (x >= 42 && x <= 53 && y >= 12 && y <= 24) return 1;
+  const d = Math.min(1, Math.hypot((x - 68) / 29, (y - 28) / 26));
+  const h = (1 - d) * .58 + vnoise(x * .10, y * .10) * .34 + (26 - y) / 120 + (vnoise(x * .28 + 7, y * .28 + 3) - .5) * .18;
+  return h > .62 ? 3 : h > .40 ? 2 : 1;
+};
 export const shiftWithStructs = list => list.map(o => {
   if (o.x === undefined || o.x >= 10000) return o;
   const { dx, dy } = structShift(o.x, o.y);
@@ -149,6 +169,7 @@ export const PLACES = shiftWithStructs([
   { id: 'light-1', name: 'Latarnia Morska', x: 207, y: 60, kind: 'lighthouse', color: '#ffe08a' },
   { id: 'shrine-1', name: 'Kapliczka Świtu', x: 170, y: 120, kind: 'shrine', color: '#b7e8ff' },
   { id: 'tower-1', name: 'Wieża Maga Azura', x: 60, y: 220, kind: 'tower', color: '#c9a0ff' },
+  { id: 'glade', name: 'Polana Joniczki', x: 108, y: 64, kind: 'glade', color: '#ffb7e8' },
 ]);
 
 /* ---------- Kopalnia: osobny, proceduralny poziom pod ziemią ---------- */
@@ -262,16 +283,15 @@ export function resourceAt(x, y) {
   if (isMine(x, y)) return mineResourceAt(x, y);
   const t = tileAt(x, y);
   if (t === 'cave') {
-    if (Math.abs(y - 19) <= 2 || (Math.abs(y - 17) <= 3 && x <= 52)) return null; // wolna droga do wejścia kopalni
-    if (hash(Math.floor(x / 5) + 91, Math.floor(y / 5) + 17) > .8) return null; // polany w górach
-    const d = x - 44, r = hash(x + 9, y + 7);
-    if (r > .97 && d > 30) return 'diamond_ore';
-    if (r > .93 && d > 18) return 'gold_ore';
-    if (r > .95 && d > 8) return 'iron_ore';
-    if (r > .94) return 'coal_ore';
-    return 'stone';
+    if (Math.abs(y - 19) <= 1 && x <= 52) return null; // wąska droga do wejścia kopalni
+    
+    const r = hash(x + 9, y + 7), boulder = hash(Math.floor(x / 2) + 31, Math.floor(y / 2) + 17);
+    if (boulder > .9) return 'coal_ore';
+    if (boulder > .36) return 'stone';
+    return null; // skalna polana — da się przejść
   }
   const b = biome(x, y), r = hash(x + 311, y - 97);
+  if (Math.hypot(x - 108, y - 64) < 9 && (t === 'grass' || t === 'flower')) return hash(x + 5, y + 3) > .72 ? 'flower' : null; // polana Joniczki: kwiaty do zbierania
   if (t === 'grass' || t === 'flower') return r > (b === 'forest' || b === 'dark_forest' ? .74 : .93) ? 'tree' : null;
   if (t === 'snow') return r > .86 ? 'tree' : null;
   if (t === 'cherry') return r > .82 ? 'tree' : null;
@@ -332,6 +352,7 @@ export const NPCS = nudgeFree(shiftWithStructs([
   // Samotne miejsca
   { id: 'mage', name: 'Mag Azur', x: 60, y: 222, color: '#4a3a8a', say: 'Wieża pamięta czasy, gdy gwiazdy były bliżej. Weź, co znajdziesz.' },
   { id: 'pilgrim', name: 'Pielgrzymka Ola', x: 170, y: 117, color: '#8a7a4a', say: 'Kapliczka świeci nocą. Mówią, że spełnia jedno życzenie.' },
+  { id: 'joniczka', name: 'Joniczka', x: 108, y: 64, color: '#7a4a9a', skin: 'Joniczka', say: 'Cześć! Na mojej polanie rosną najlepsze kwiaty w okolicy. Pomożesz mi je zebrać?' },
 ]));
 
 export const ITEMS = {
@@ -348,8 +369,9 @@ export const ITEMS = {
   emerald: ['Szmaragd', 'rare'], golden_apple: ['Złote jabłko', 'epic'], arrow: ['Strzała', 'common'],
   map: ['Mapa świata', 'rare'], ender_pearl: ['Perła endermana', 'rare'], magma_cream: ['Krem magmy', 'uncommon'],
   glowstone_dust: ['Pył światła', 'uncommon'], relic: ['Relikt przodków', 'epic'], recipe_book: ['Księga receptur', 'rare'],
+  flower: ['Kwiat', 'common'], alchemy_table: ['Stół alchemiczny', 'rare'], potion_heal: ['Mikstura leczenia', 'uncommon'], potion_speed: ['Mikstura szybkości', 'uncommon'],
 };
-export const DROPS = { tree: ['block-wood', 2], stone: ['block-stone', 1], coal_ore: ['coal', 1], iron_ore: ['iron_ore', 1], gold_ore: ['gold_ore', 1], emerald_ore: ['emerald', 1], diamond_ore: ['diamond', 1] };
+export const DROPS = { flower: ['flower', 1], tree: ['block-wood', 2], stone: ['block-stone', 1], coal_ore: ['coal', 1], iron_ore: ['iron_ore', 1], gold_ore: ['gold_ore', 1], emerald_ore: ['emerald', 1], diamond_ore: ['diamond', 1] };
 export const TIERS = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'];
 export const TOOL_NEED = { stone: 'wooden_pickaxe', coal_ore: 'wooden_pickaxe', iron_ore: 'stone_pickaxe', gold_ore: 'iron_pickaxe', emerald_ore: 'iron_pickaxe', diamond_ore: 'iron_pickaxe' };
 export const WEAPON_DAMAGE = {
@@ -371,6 +393,9 @@ export const RECIPES = [
   { key: 'diamond_sword', in: { diamond: 2, stick: 1 }, out: ['diamond_sword', 1] },
   { key: 'diamond_pickaxe', in: { diamond: 3, stick: 2 }, out: ['diamond_pickaxe', 1] },
   { key: 'golden_apple', in: { gold_ingot: 1, apple: 1 }, out: ['golden_apple', 1] },
+  { key: 'alchemy_table', in: { 'block-stone': 4, 'block-wood': 2, flower: 2 }, out: ['alchemy_table', 1] },
+  { key: 'potion_heal', in: { flower: 3, apple: 1 }, out: ['potion_heal', 1] },
+  { key: 'potion_speed', in: { flower: 2, slime_ball: 1 }, out: ['potion_speed', 1] },
 ];
 export const matchRecipe = ing => RECIPES.find(r => { const a = Object.keys(r.in), b = Object.keys(ing); return a.length === b.length && a.every(k => ing[k] === r.in[k]); });
 export const QUESTS = [
@@ -395,6 +420,9 @@ export const QUESTS = [
   { key: 'h2', npc: 'cherry-monk', after: 'h1', title: 'Dar dla kapliczki', text: 'Złóż 2 szmaragdy przy kapliczce.', need: { emerald: 2 }, reward: { xp: 120, mcoins: 100, recipes: ['golden_apple'] } },
   { key: 'b1', npc: 'swamp-witch', after: 'm1', title: 'Bagno ma moc', text: 'Przynieś 3 kule szlamu i 1 proch strzelniczy.', need: { slime_ball: 3, gunpowder: 1 }, reward: { xp: 100, mcoins: 85, recipes: ['torch'] } },
   { key: 'b2', npc: 'swamp-hermit', after: 'b1', title: 'Ogniki nad wodą', text: 'Przynieś 2 kości i 2 pochodnie na ołtarz.', need: { bone: 2, torch: 2 }, reward: { xp: 80, mcoins: 70, recipes: [] } },
+  { key: 'j1', npc: 'joniczka', after: 'm1', title: 'Wianek z kwiatów', text: 'Zbierz dla mnie 8 kwiatów z polany. W zamian nauczę Cię budować stół alchemiczny.', need: { flower: 8 }, reward: { xp: 30, mcoins: 20, recipes: ['alchemy_table'] } },
+  { key: 'j2', npc: 'joniczka', after: 'j1', title: 'Pierwsze zioła', text: 'Przynieś 12 kwiatów i 2 jabłka, a pokażę Ci miksturę leczenia.', need: { flower: 12, apple: 2 }, reward: { xp: 50, mcoins: 35, recipes: ['potion_heal'] } },
+  { key: 'j3', npc: 'joniczka', after: 'j2', title: 'Szybkie nogi', text: 'Potrzebuję 6 kwiatów i 2 kul szlamu na miksturę szybkości.', need: { flower: 6, slime_ball: 2 }, reward: { xp: 70, mcoins: 50, recipes: ['potion_speed'] } },
   { key: 'w1', npc: 'mage', after: 'g3', title: 'Wieża i gwiazdy', text: 'Mag potrzebuje 3 diamentów do soczewki.', need: { diamond: 3 }, reward: { xp: 300, mcoins: 250, recipes: [] } },
 ];
 
@@ -583,7 +611,8 @@ const villageChests = () => {
   }
   return out;
 };
-CHESTS.push(...villageChests());
+// Losowe skrzynie na świecie są wyłączone. W kopalni zostają tylko 3 skrzynie (przy wejściu, w głębi i u bossa).
+{ const drop = new Set(['mine-2', 'mine-5']); for (let i = CHESTS.length - 1; i >= 0; i--) if (drop.has(CHESTS[i].id)) CHESTS.splice(i, 1); }
 
 /* ---------- Wnętrza budynków: osobne lokacje (x >= 20000, y < 10000), każdy budynek ma własny pokój 13x9 ---------- */
 export const INTERIOR_X = 20000;

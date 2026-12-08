@@ -8,7 +8,7 @@ fs.mkdirSync(DIR, { recursive: true });
 const cache = new Map();
 const locks = new Map();
 const fileFor = id => path.join(DIR, String(id).replace(/[^a-zA-Z0-9_-]/g, '') + '.json');
-const fresh = () => ({ blocks: [], removed: [], chests: {}, opened: [], done: [], recipes: [], mapUnlocked: false });
+const fresh = () => ({ blocks: [], removed: [], chests: {}, opened: [], done: [], recipes: [], mapUnlocked: false, livicoins: 0, capes: [], cape: null });
 
 export function loadUser(id) {
   const key = String(id);

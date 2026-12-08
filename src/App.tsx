@@ -9,6 +9,7 @@ type Item={itemKey:string;itemName:string;rarity:string;quantity:number};
 type Quest={id:string;title:string;description:string;reward:number;progress:number;total:number;done:boolean;claimed:boolean};
 type Product={id:number;productKey:string;name:string;description:string;price:number;rarity:string;itemKey:string};
 type Overview={user:User;inventory:Item[];quests:Quest[];products:Product[]};
+type Wallet={livicoins:number;capes:string[];cape:string|null;emailVerified?:boolean;email?:string;stock?:number};
 type Tab='world'|'profile'|'quests'|'shop'|'settings';
 
 
@@ -49,7 +50,7 @@ const TEXTURE_BY_KEY:Record<string,string>={
  apple:'apple',bread:'bread',torch:'torch',chest:'chest',crafting_table:'crafting_table',
  wooden_pickaxe:'wooden_pickaxe',stone_pickaxe:'stone_pickaxe',iron_pickaxe:'iron_pickaxe',
  diamond_pickaxe:'diamond_pickaxe',wooden_sword:'wooden_sword',stone_sword:'stone_sword',
- iron_sword:'iron_sword',diamond_sword:'diamond_sword',oak_leaves:'oak_leaves',bone:'bone',string:'string',gunpowder:'gunpowder',slime_ball:'slime_ball',rotten_flesh:'rotten_flesh',leather:'leather',emerald:'emerald',golden_apple:'golden_apple',arrow:'arrow',wheat:'wheat',recipe_book:'book',map:'map',ender_pearl:'ender_pearl'
+ iron_sword:'iron_sword',diamond_sword:'diamond_sword',oak_leaves:'oak_leaves',bone:'bone',string:'string',gunpowder:'gunpowder',slime_ball:'slime_ball',rotten_flesh:'rotten_flesh',leather:'leather',emerald:'emerald',golden_apple:'golden_apple',arrow:'arrow',wheat:'wheat',recipe_book:'book',map:'map',ender_pearl:'ender_pearl',potion_heal:'potion_bottle_drinkable',potion_speed:'potion_bottle_drinkable',alchemy_table:'crafting_table',flower:'poppy'
 };
 const textureCache:Record<string,HTMLImageElement>={};
 function textureName(key:string,name=''){
@@ -73,19 +74,39 @@ function skinImage(nick:string){
 }
 function TextureIcon({itemKey,itemName,size=32}:{itemKey:string;itemName?:string;size?:number}){
  const [failed,setFailed]=useState(false),texture=textureName(itemKey,itemName);
- return <span className="mc-item-texture" style={{width:size,height:size}} data-fallback={(itemName||itemKey).slice(0,1).toUpperCase()}>
+ return <span className={'mc-item-texture'+(itemKey==='potion_heal'?' potion-heal':itemKey==='potion_speed'?' potion-speed':'')} style={{width:size,height:size}} data-fallback={(itemName||itemKey).slice(0,1).toUpperCase()}>
   {!failed&&<img src={TEXTURE_BASE+texture+'.png'} alt={itemName||itemKey} onError={()=>setFailed(true)} draggable={false}/>}
  </span>;
 }
 
 type WorldBlock={x:number;y:number;blockKey:string};
 const BLOCKS=[{key:'block-dirt',name:'Ziemia',texture:'dirt'},{key:'block-stone',name:'Kamień',texture:'stone'},{key:'block-wood',name:'Deski dębowe',texture:'oak_planks'}];
-function InvAvatar({nick}:{nick:string|null}){
- const [failed,setFailed]=useState(false);
- return <div className="inv-avatar">{nick&&!failed?<img src={'https://minotar.net/armor/body/'+encodeURIComponent(nick)+'/160.png'} alt={nick} onError={()=>setFailed(true)} draggable={false}/>:<UserRound size={34}/>}</div>;
+const CAPE_FILE:Record<string,string>={home:'pele_home'};
+function capeImage(key:string){const k='cape:'+key;if(!textureCache[k]){const img=new Image();img.src=TEXTURE_BASE+(CAPE_FILE[key]||key)+'.png';textureCache[k]=img}return textureCache[k]}
+function drawAvatar(g:CanvasRenderingContext2D,c:HTMLCanvasElement,skin:HTMLImageElement,cape:HTMLImageElement|null,t:number){
+  g.clearRect(0,0,c.width,c.height);g.imageSmoothingEnabled=false;
+  g.save();g.translate(c.width/2,c.height-18);const s=1.7;g.scale(s,s);
+  const part=(sx:number,sy:number,sw:number,sh:number,dx:number,dy:number,dw:number,dh:number,flip=false)=>{if(flip){g.save();g.translate(Math.round(dx+dw),Math.round(dy));g.scale(-1,1);g.drawImage(skin,sx,sy,sw,sh,0,0,dw,dh);g.restore()}else g.drawImage(skin,sx,sy,sw,sh,Math.round(dx),Math.round(dy),dw,dh)};
+  g.fillStyle='#0004';g.beginPath();g.ellipse(0,0,17,6,0,0,7);g.fill();
+  if(!skin.complete||!skin.naturalWidth){g.fillStyle='#3a3a8f';g.fillRect(-9,-9,18,9);g.fillStyle='#2a9db8';g.fillRect(-10,-23,20,14);g.fillStyle='#c48a62';g.fillRect(-16,-55,32,32);g.restore();return}
+  const modern=skin.naturalHeight>=64;
+  part(4,20,4,12,-9,-9,9,9);modern?part(20,52,4,12,0,-9,9,9):part(4,20,4,12,0,-9,9,9,true);
+  part(20,20,8,12,-10,-23,20,14);if(modern)part(20,36,8,12,-10,-23,20,14);
+  part(44,20,4,12,-17,-23,7,13);modern?part(36,52,4,12,10,-23,7,13):part(44,20,4,12,10,-23,7,13,true);
+  part(8,8,8,8,-16,-55,32,32);part(40,8,8,8,-16,-55,32,32);
+  g.restore();
+}
+function InvAvatar({nick,cape}:{nick:string|null;cape:string|null}){
+  const ref=useRef<HTMLCanvasElement>(null);
+  useEffect(()=>{
+    const c=ref.current,g=c?.getContext('2d');if(!c||!g)return;let raf=0;
+    const frame=(t:number)=>{drawAvatar(g,c,skinImage(nick||'Steve'),cape?capeImage(cape):null,t);raf=requestAnimationFrame(frame)};
+    raf=requestAnimationFrame(frame);return()=>cancelAnimationFrame(raf);
+  },[nick,cape]);
+  return <div className="inv-avatar"><canvas ref={ref} width={110} height={170}/></div>;
 }
 const PantsIcon=()=><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M6 3h12l1 18h-5l-2-10-2 10H5z"/><path d="M6 7h12"/></svg>;
-function Inventory({nick,inventory,hotbar,selected,onSelect,onAssign,recipes,onCraft,onClose}:{nick:string|null;inventory:Item[];hotbar:(string|null)[];selected:number;onSelect:(i:number)=>void;onAssign:(key:string,slot:number)=>void;recipes:string[];onCraft:(ing:Record<string,number>)=>Promise<string>;onClose:()=>void}){
+function Inventory({nick,cape,inventory,hotbar,selected,onSelect,onAssign,recipes,onCraft,onClose}:{nick:string|null;cape:string|null;inventory:Item[];hotbar:(string|null)[];selected:number;onSelect:(i:number)=>void;onAssign:(key:string,slot:number)=>void;recipes:string[];onCraft:(ing:Record<string,number>)=>Promise<string>;onClose:()=>void}){
  const [picked,setPicked]=useState<string|null>(null),[bookOpen,setBookOpen]=useState(false),[grid,setGrid]=useState<({k:string;n:number}|null)[]>([null,null,null,null]),[note,setNote]=useState('');
  const count=(key:string|null)=>key?inventory.find(i=>i.itemKey===key)?.quantity||0:0;
  const nm=(k:string)=>ITEMS[k]?.[0]||inventory.find(i=>i.itemKey===k)?.itemName||k;
@@ -100,7 +121,7 @@ function Inventory({nick,inventory,hotbar,selected,onSelect,onAssign,recipes,onC
   <div className="inv-top">
    <div className="inv-equip">
     <div className="inv-col"><Eq icon={<HardHat/>} label="Hełm"/><Eq icon={<Shirt/>} label="Napierśnik"/><Eq icon={<PantsIcon/>} label="Spodnie"/></div>
-    <InvAvatar nick={nick}/>
+    <InvAvatar nick={nick} cape={cape}/>
     <div className="inv-col"><Eq icon={<Sword/>} label="Broń"/><Eq icon={<Shield/>} label="Druga ręka"/><Eq icon={<Footprints/>} label="Buty"/></div>
    </div>
    <div className="inv-craft"><h3>Crafting</h3><div className="inv-craft-row"><div className="inv-craft-grid">{grid.map((g,i)=><button key={i} className="inv-slot" onClick={()=>putCraft(i)}>{g&&<TextureIcon itemKey={g.k} itemName={nm(g.k)} size={26}/>}{g&&<span className="qty">{g.n}</span>}</button>)}</div><ArrowRight className="inv-arrow"/><button className={'inv-slot result '+(has?'ready':'')} onClick={doCraft} title="Wytwórz">{has&&(known&&match?<TextureIcon itemKey={match.out[0]} itemName={nm(match.out[0])} size={28}/>:<b className="qmark">?</b>)}{known&&match&&<span className="qty">{match.out[1]}</span>}</button></div></div>
@@ -112,7 +133,8 @@ function Inventory({nick,inventory,hotbar,selected,onSelect,onAssign,recipes,onC
   <div className="inv-foot"><span>Kliknij przedmiot, potem slot paska lub craftingu. Kliknij pole wyniku, by wytworzyć.</span><button className="inv-close" onClick={onClose}>ZAMKNIJ</button></div>
  </div></div>;
 }
-function NpcDialog({npc,inventory,done,onTurn,onClose}:{npc:typeof NPCS[number];inventory:Item[];done:string[];onTurn:(k:string)=>Promise<string>;onClose:()=>void}){
+const NPC_SHOP_UI:{key:string;price:number}[]=[{key:'potion_heal',price:40},{key:'potion_speed',price:55}];
+function NpcDialog({npc,inventory,done,recipes,onTurn,onBuy,onClose}:{npc:typeof NPCS[number];inventory:Item[];done:string[];recipes:string[];onTurn:(k:string)=>Promise<string>;onBuy:(k:string)=>Promise<string>;onClose:()=>void}){
  const [note,setNote]=useState('');
  const have=(k:string)=>inventory.find(i=>i.itemKey===k)?.quantity||0;
  const list=QUESTS.filter(q=>q.npc===npc.id&&(!q.after||done.includes(q.after)));
@@ -120,7 +142,8 @@ function NpcDialog({npc,inventory,done,onTurn,onClose}:{npc:typeof NPCS[number];
   <div className="inv-head"><div><small>MIESZKANIEC</small><h2>{npc.name}</h2></div><button onClick={onClose}>×</button></div>
   <p className="npc-say">„{npc.say}”</p>
   {list.map(q=>{const d=done.includes(q.key),ok=Object.entries(q.need).every(([k,n])=>have(k)>=n);return <div className={'npc-q'+(d?' done':'')} key={q.key}><b>{q.title}</b><p>{q.text}</p><ul>{Object.entries(q.need).map(([k,n])=><li key={k} className={have(k)>=n?'ok':''}>{ITEMS[k]?.[0]||k}: {Math.min(have(k),n)}/{n}</li>)}</ul><div className="npc-rew">+{q.reward.xp} XP · {q.reward.mcoins} MCOIN{q.reward.recipes.length?' · nowa receptura':''}</div>{d?<span className="npc-done">✔ Ukończone</span>:<button className="inv-close" disabled={!ok} onClick={async()=>setNote(await onTurn(q.key))}>ODDAJ</button>}</div>})}
-  {!list.length&&<p>Nie mam teraz dla Ciebie zadań. Pogadaj z innymi mieszkańcami!</p>}
+  {npc.id==='joniczka'&&<div className="npc-q"><b>Sklep z miksturami</b><p>Mikstury kupisz po poznaniu receptury (wykonuj moje zadania).</p>{NPC_SHOP_UI.map(s=>{const known=recipes.includes(s.key);return <div key={s.key} className="loot-line"><TextureIcon itemKey={s.key} itemName={ITEMS[s.key]?.[0]} size={30}/><b>{ITEMS[s.key]?.[0]||s.key}</b><span>{s.price} MCOIN</span><button className="inv-close" disabled={!known} onClick={async()=>setNote(await onBuy(s.key))}>{known?'KUP':'🔒'}</button></div>})}</div>}
+   {!list.length&&npc.id!=='joniczka'&&<p>Nie mam teraz dla Ciebie zadań. Pogadaj z innymi mieszkańcami!</p>}
   {note&&<div className="inv-note">{note}</div>}
  </div></div>;
 }
@@ -135,6 +158,35 @@ function ChestModal({name,slots,onDeposit,onWithdraw,onClose,note}:{name:string;
   </div></div>;
 }
 const MAP_COLORS:Record<string,string>={grass:'#6fae3a',flower:'#7fbf45',path:'#c98f4e',water:'#4a3fd6',bank:'#5e9a3a',sand:'#dbd3a0',snow:'#eef3fb',savanna:'#c9b458',swamp:'#4f7a4a',cherry:'#e8a8c4',cave:'#55555b',house:'#7a4e26',farm:'#8a5a2a',mineentry:'#2b2118'};
+function ProfileModal({user,wallet,onClose}:{user:User;wallet:Wallet;onClose:()=>void}){
+  const nick=user.minecraftUsername;
+  return <div className="mmo-modal-bg" onClick={onClose}><div className="inv" onClick={e=>e.stopPropagation()}>
+   <div className="inv-head"><div><small>TWOJA POSTAĆ</small><h2>{nick||'Wędrowiec'}</h2></div><button onClick={onClose}>×</button></div>
+   <div className="profile-box"><InvAvatar nick={nick} cape={wallet.cape}/><div className="profile-stats">
+    <span>Poziom: <b>{user.level}</b></span><span>XP: <b>{user.experience}</b></span><span>Zdrowie: <b>{user.health}%</b></span><span>Głód: <b>{user.hunger}%</b></span><span>Energia: <b>{user.energy}%</b></span>
+    <span><Coins size={13}/> MCOIN: <b>{user.mcoins.toLocaleString('pl-PL')}</b></span>
+    <span><img className="livi-ico" src={TEXTURE_BASE+'livi.png'} alt=""/> LiviCoin: <b>{wallet.livicoins}</b></span>
+   </div></div>
+   <div className="inv-foot"><span>{wallet.cape?"Noszona peleryna: Home":"Brak peleryny"}</span><button className="inv-close" onClick={onClose}>ZAMKNIJ</button></div>
+  </div></div>;
+}
+function ShopModal({user,wallet,onExchange,onBuyCape,onSendCode,onVerify,onClose}:{user:User;wallet:Wallet;onExchange:(n:number)=>Promise<string>;onBuyCape:(c:string)=>Promise<string>;onSendCode:()=>Promise<string>;onVerify:(c:string)=>Promise<string>;onClose:()=>void}){
+  const [n,setN]=useState(1),[note,setNote]=useState(''),[code,setCode]=useState('');
+  const max=Math.floor(user.mcoins/1000),owned=wallet.capes.includes('home');
+  return <div className="mmo-modal-bg" onClick={onClose}><div className="inv shop-modal" onClick={e=>e.stopPropagation()}>
+   <div className="inv-head"><div><small>SKLEP</small><h2>Sklep LiviCoin</h2></div><button onClick={onClose}>×</button></div>
+   <div className="shop-bal"><span><Coins size={14}/> {user.mcoins.toLocaleString('pl-PL')} MCOIN</span><span><img className="livi-ico" src={TEXTURE_BASE+'livi.png'} alt=""/> {wallet.livicoins} LiviCoin</span></div>
+   <div className="npc-q"><b>Wymiana walut</b><p>1000 MCOIN = 1 LiviCoin</p>
+    <div className="exch"><button className="inv-close" onClick={()=>setN(v=>Math.max(1,v-1))}>−</button><b>{n}</b><button className="inv-close" onClick={()=>setN(v=>Math.min(Math.max(1,max),v+1))}>+</button><span>= {(n*1000).toLocaleString('pl-PL')} MCOIN</span>
+    <button className="inv-close" disabled={max<1||n>max} onClick={async()=>setNote(await onExchange(n))}>WYMIEŃ</button></div></div>
+   {!wallet.emailVerified&&<div className="npc-q"><b>Potwierdź e-mail</b><p>Kod do peleryny wyślemy na {wallet.email}. Najpierw potwierdź, że to Twój adres.</p><div className="exch"><button className="inv-close" onClick={async()=>setNote(await onSendCode())}>WYŚLIJ KOD</button><input className="code-input" value={code} maxLength={6} inputMode="numeric" placeholder="000000" onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,''))}/><button className="inv-close" disabled={code.length!==6} onClick={async()=>{const m=await onVerify(code);setNote(m);setCode('')}}>POTWIERDŹ</button></div></div>}
+   <div className="npc-q"><b>Peleryna Home</b><p>Prawdziwa peleryna Minecraft. Po zakupie odbierzesz ją na minecraft.net, a noszona będzie widoczna na Twojej postaci.</p>
+    <div className="loot-line"><img className="cape-img" src={TEXTURE_BASE+'pele_home.png'} alt="Peleryna Home"/><b>Peleryna Home</b><span><img className="livi-ico" src={TEXTURE_BASE+'livi.png'} alt=""/> 50</span>
+    <button className="inv-close" disabled={owned||wallet.livicoins<50||!wallet.emailVerified||wallet.stock===0} onClick={async()=>setNote(await onBuyCape('home'))}>{owned?'ZAKUPIONA':wallet.stock===0?'BRAK':'KUP'}</button></div></div>
+   {note&&<div className="inv-note">{note}</div>}
+   <div className="inv-foot"><span>Po zakupie odbierz pelerynę na minecraft.net.</span><button className="inv-close" onClick={onClose}>ZAMKNIJ</button></div>
+  </div></div>;
+}
 function WorldMap({px,py,onClose}:{px:number;py:number;onClose:()=>void}){
   const ref=useRef<HTMLCanvasElement>(null);
   const R=124,S=2,cx=Math.round(px),cy=Math.round(py),mine=isMine(px,py);
@@ -172,7 +224,7 @@ function startPos(u:{x:number;y:number}){
  if(x<2||y<2||x>SIZE-3||y>SIZE-3)return {...SPAWN};
  const t=tileAt(Math.round(x),Math.round(y));return t==='water'||t==='bank'||t==='house'||t==='mineentry'||!!resourceAt(Math.round(x),Math.round(y))?{...SPAWN}:{x,y}
 }
-function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;inventory:Item[];onMove:(x:number,y:number)=>void;onRefresh:()=>void}){
+function World({user,token,inventory,onMove,onRefresh,onLogout}:{user:User;token:string;inventory:Item[];onMove:(x:number,y:number)=>void;onRefresh:()=>void;onLogout:()=>void}){
  const initial=startPos(user);
  const canvas=useRef<HTMLCanvasElement>(null),pos=useRef(initial),joy=useRef({x:0,y:0}),keys=useRef<Record<string,boolean>>({}),direction=useRef({x:0,y:1});
  const [coords,setCoords]=useState(initial),[blocks,setBlocks]=useState<WorldBlock[]>([]),[removed,setRemoved]=useState<{x:number;y:number}[]>([]);
@@ -180,14 +232,14 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  const [target,setTarget]=useState<{x:number;y:number}|null>(null),[hint,setHint]=useState(''),[joyVisual,setJoyVisual]=useState({x:0,y:0}),[fullscreen,setFullscreen]=useState(false);
  const [hotbar,setHotbar]=useState<(string|null)[]>(()=>{try{return JSON.parse(localStorage.getItem('ms_hotbar')||'null')||['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}catch{return ['block-dirt','block-stone','block-wood',null,null,null,null,null,null]}});
  const [done,setDone]=useState<string[]>([]),[recipes,setRecipes]=useState<string[]>([]),[npc,setNpc]=useState<typeof NPCS[number]|null>(null);
- const [openedChests,setOpenedChests]=useState<string[]>([]),[building,setBuilding]=useState<Building|null>(null),[chestSlots,setChestSlots]=useState<ChestSlot[]>([]),[chestName,setChestName]=useState(''),[chestId,setChestId]=useState<string|null>(null),[chestNote,setChestNote]=useState(''),[mapOpen,setMapOpen]=useState(false),[mapUnlocked,setMapUnlocked]=useState(false);
+ const [openedChests,setOpenedChests]=useState<string[]>([]),[building,setBuilding]=useState<Building|null>(null),[chestSlots,setChestSlots]=useState<ChestSlot[]>([]),[chestName,setChestName]=useState(''),[chestId,setChestId]=useState<string|null>(null),[chestNote,setChestNote]=useState(''),[mapOpen,setMapOpen]=useState(false),[profileOpen,setProfileOpen]=useState(false),[shopOpen,setShopOpen]=useState(false),[wallet,setWallet]=useState<Wallet>({livicoins:0,capes:[],cape:null}),[mapUnlocked,setMapUnlocked]=useState(false);
  const [hp,setHp]=useState(Math.max(1,user.health||100)),[online,setOnline]=useState<PlayerMarker[]>([]),[dead,setDead]=useState(false),[hurt,setHurt]=useState(0);
  const hpRef=useRef(hp),onlineRef=useRef<PlayerMarker[]>([]),openedRef=useRef<string[]>([]),mobsRef=useRef<MobState[]>(MOB_SPAWNS.map(spawnMob)),effectsRef=useRef<FloatEffect[]>([]);
- const lightRef=useRef(1.5),swingRef=useRef(0),hurtRef=useRef(0),lastAttack=useRef(0),deadRef=useRef(false),lastSave=useRef(0),lastHud=useRef(0),lastHpSync=useRef(0),lastRegen=useRef(0),lastPresence=useRef(0);
+ const walletRef=useRef<Wallet>({livicoins:0,capes:[],cape:null}),lightRef=useRef(1.5),swingRef=useRef(0),hurtRef=useRef(0),lastAttack=useRef(0),deadRef=useRef(false),lastSave=useRef(0),lastHud=useRef(0),lastHpSync=useRef(0),lastRegen=useRef(0),lastPresence=useRef(0);
  const pointer=useRef<{point:{x:number;y:number};timer:number|null;mined:boolean;mode:'mine'|'interact'|'npc'|'mob'}|null>(null);
- hpRef.current=hp; onlineRef.current=online; openedRef.current=openedChests;
+ walletRef.current=wallet;hpRef.current=hp; onlineRef.current=online; openedRef.current=openedChests;
  useEffect(()=>{api<{blocks:WorldBlock[];removed:{x:number;y:number}[]}>('/game/world',token).then(d=>{setBlocks(d.blocks);setRemoved(d.removed)}).catch(()=>{})},[token]);
- useEffect(()=>{localStorage.setItem('ms_hotbar',JSON.stringify(hotbar))},[hotbar]);
+ const loadWallet=()=>api<any>('/game/wallet',token).then(d=>setWallet({livicoins:d.livicoins,capes:d.capes,cape:d.cape,emailVerified:d.emailVerified,email:d.email,stock:d.stock})).catch(()=>{});useEffect(()=>{loadWallet()},[token]);const sendCode=async()=>{try{const r=await api<any>('/game/email/send-code',token,{method:'POST'});if(r.already){setWallet(w=>({...w,emailVerified:true}));return 'E-mail jest już potwierdzony.'}return r.message}catch(e){return (e as Error).message}};const verifyCode=async(code:string)=>{try{await api<any>('/game/email/verify',token,{method:'POST',body:JSON.stringify({code})});setWallet(w=>({...w,emailVerified:true}));return 'E-mail potwierdzony! Możesz kupić pelerynę.'}catch(e){return (e as Error).message}};const exchange=async(n:number)=>{try{const r=await api<any>('/game/livicoin/exchange',token,{method:'POST',body:JSON.stringify({amount:n})});setWallet(w=>({...w,livicoins:r.livicoins}));onRefresh();return r.message}catch(e){return (e as Error).message}};const buyCape=async(c:string)=>{try{const r=await api<any>('/game/cape/buy',token,{method:'POST',body:JSON.stringify({cape:c})});setWallet(w=>({...w,livicoins:r.livicoins,capes:r.capes,cape:r.cape,stock:r.stock}));return r.message}catch(e){return (e as Error).message}};const equipCape=async(c:string|null)=>{try{const r=await api<any>('/game/cape/equip',token,{method:'POST',body:JSON.stringify({cape:c})});setWallet(w=>({...w,cape:r.cape}))}catch(e){setHint((e as Error).message)}};useEffect(()=>{localStorage.setItem('ms_hotbar',JSON.stringify(hotbar))},[hotbar]);
  useEffect(()=>{api<{done:string[];recipes:string[];chests?:string[];mapUnlocked?:boolean}>('/game/progress',token).then(d=>{setDone(d.done);setRecipes(d.recipes);setOpenedChests(d.chests||[]);setMapUnlocked(!!d.mapUnlocked)}).catch(()=>{})},[token]);
  useEffect(()=>{
   let alive=true;
@@ -206,10 +258,10 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  const count=(key:string|null)=>key?inventory.find(i=>i.itemKey===key)?.quantity||0:0;
  const name=(key:string|null)=>inventory.find(i=>i.itemKey===key)?.itemName||BLOCKS.find(b=>b.key===key)?.name||'Pusty slot';
  const selectedKey=hotbar[selected]&&count(hotbar[selected])>0?hotbar[selected]:null;
- lightRef.current=selectedKey==='torch'?3:1.5;/* połowa boku widocznego kwadratu: 1,5 → 3×3, 3 → 6×6 */const weaponDmg=(WEAPON_DAMAGE as any)[selectedKey||'fist']||1;
+ lightRef.current=blocks.some(b=>b.blockKey==='torch'&&Math.abs(b.x-pos.current.x)+Math.abs(b.y-pos.current.y)<=6)?5:2.5;/* połowa boku widocznego kwadratu: 1,5 → 3×3, 3 → 6×6 */const weaponDmg=(WEAPON_DAMAGE as any)[selectedKey||'fist']||1;
  const remSet=useMemo(()=>new Set(removed.map(b=>b.x+','+b.y)),[removed]);
  const resAt=(x:number,y:number)=>remSet.has(x+','+y)?null:resourceAt(x,y);
- const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||t==='house'||t==='minewall'||t==='mineentry'||t==='intwall'||!!resAt(x,y)||blocks.some(b=>b.x===x&&b.y===y)||CHESTS.some((c:any)=>c.x===x&&c.y===y)||NPCS.some(n=>n.x===x&&n.y===y)};
+ const blocked=(x:number,y:number)=>{const t=tileAt(x,y);return t==='water'||t==='bank'||t==='house'||t==='minewall'||t==='mineentry'||t==='intwall'||(!!resAt(x,y)&&resAt(x,y)!=='flower')||blocks.some(b=>b.x===x&&b.y===y)||CHESTS.some((c:any)=>c.x===x&&c.y===y)||NPCS.some(n=>n.x===x&&n.y===y)};
  const mobBlocked=(x:number,y:number)=>{const rx=Math.round(x),ry=Math.round(y),t=tileAt(rx,ry);return t==='water'||t==='bank'||t==='house'||t==='minewall'||t==='mineentry'||t==='intwall'||!!resAt(rx,ry)||blocks.some(b=>b.x===rx&&b.y===ry)||CHESTS.some((c:any)=>c.x===rx&&c.y===ry)||NPCS.some(n=>n.x===rx&&n.y===ry)};
  const cellAt=(clientX:number,clientY:number)=>{const c=canvas.current;if(!c)return null;const r=c.getBoundingClientRect(),sx=(clientX-r.left)*c.width/r.width,sy=(clientY-r.top)*c.height/r.height,camX=(pos.current.x+.5)*32-c.width/2,camY=(pos.current.y+.5)*32-c.height/2;return{x:Math.floor((sx+camX)/32),y:Math.floor((sy+camY)/32)}};
  const addEffect=(x:number,y:number,text:string,color:string)=>effectsRef.current.push({x,y,text,color,born:performance.now()});
@@ -225,7 +277,7 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
  const attackMob=async(m:MobState)=>{if(!m.alive||deadRef.current)return;const dist=Math.abs(m.x-pos.current.x)+Math.abs(m.y-pos.current.y);if(dist>3.6){setHint('Podejdź bliżej, aby zaatakować');return}const now=performance.now();if(now-lastAttack.current<300)return;lastAttack.current=now;swingRef.current=now;try{const r=await api<any>('/game/combat/attack',token,{method:'POST',body:JSON.stringify({mobId:m.id,mx:m.x,my:m.y,px:pos.current.x,py:pos.current.y,weapon:selectedKey||'fist'})});m.hp=r.hp;m.hit=performance.now();addEffect(m.x,m.y,'-'+r.damage+(r.crit?'!':''),r.crit?'#ffe066':'#fff');if(r.killed){m.alive=false;m.respawn=performance.now()+25000;addEffect(m.x,m.y,'Pokonany!','#a8e879');setHint(r.loot?.length?'Łup: '+r.loot.map((l:any)=>l.itemName+' x'+l.quantity).join(', '):'Potwór pokonany! +'+r.xp+' XP');onRefresh()}}catch(e){setHint((e as Error).message)}};
  const nearestMob=()=>{let best:MobState|null=null,bd=4;for(const m of mobsRef.current){if(!m.alive)continue;const d=Math.abs(m.x-pos.current.x)+Math.abs(m.y-pos.current.y);if(d<bd){bd=d;best=m}}return best};
  const interactNearest=()=>{const p=pos.current;if(isInterior(p.x,p.y)){const ib=interiorAt(p.x,p.y);const ic=CHESTS.find((c:any)=>c.x!==undefined&&Math.abs(c.x-p.x)+Math.abs(c.y-p.y)<=3);if(ic){openChest(ic);return true}if(ib){const ex=interiorExit(ib);if(Math.abs(ex.x-p.x)+Math.abs(ex.y-p.y)<=1.6){exitBuilding();return true}const inpc=NPCS.find(n=>n.id===ib.npc);if(inpc){setNpc(inpc);return true}}return false}const chest=CHESTS.find((c:any)=>c.x!==undefined&&Math.abs(c.x-p.x)+Math.abs(c.y-p.y)<=3);if(chest){openChest(chest);return true}const b=BUILDINGS.find((b:any)=>{const d=buildingDoor(b);return d&&Math.abs(d.x-p.x)+Math.abs(d.y-p.y)<=5});if(b){openBuilding(b);return true}if(isMine(p.x,p.y)){if(Math.abs(MINE_EXIT.x-p.x)+Math.abs(MINE_EXIT.y-p.y)<=1.6){exitMine();return true}return false}const d=mineDoor();if(Math.abs(d.x-p.x)+Math.abs(d.y-p.y)<=7){enterMine();return true}return false};
- const primaryAction=()=>{if(deadRef.current)return;const m=nearestMob();if(m){attackMob(m);return}if(interactNearest())return;doMine({x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)})};
+ const speedUntil=useRef(0);const usePotion=async(key:string)=>{try{const r=await api<any>('/game/potion/use',token,{method:'POST',body:JSON.stringify({itemKey:key})});if(r.effect==='heal'){hpRef.current=100;setHp(100);setHint('Mikstura leczenia: zdrowie 100%')}else{speedUntil.current=performance.now()+r.duration;setHint('Mikstura szybkości: 60 s')}onRefresh()}catch(e){setHint((e as Error).message)}};const primaryAction=()=>{if(deadRef.current)return;if(selectedKey==='potion_heal'||selectedKey==='potion_speed'){usePotion(selectedKey);return}const m=nearestMob();if(m){attackMob(m);return}if(interactNearest())return;doMine({x:Math.round(pos.current.x+direction.current.x),y:Math.round(pos.current.y+direction.current.y)})};
  const doMine=async(p:{x:number;y:number})=>{if(Math.abs(p.x-pos.current.x)+Math.abs(p.y-pos.current.y)>3){setHint('Za daleko – kopać można w promieniu 3 kratek');return}try{const r=await api<{name:string;qty:number}>('/game/world/mine',token,{method:'POST',body:JSON.stringify({...p,px:pos.current.x,py:pos.current.y})});setBlocks(v=>v.filter(b=>b.x!==p.x||b.y!==p.y));setRemoved(v=>[...v.filter(b=>b.x!==p.x||b.y!==p.y),p]);onRefresh();setHint('+'+r.qty+' '+r.name);addEffect(p.x,p.y,'+'+r.qty+' '+r.name,'#a8e879')}catch(e){setHint((e as Error).message)}};
  const doPlace=async(p:{x:number;y:number})=>{if(!selectedKey){setHint('Wybierz blok na pasku podręcznym');return}if(Math.abs(p.x-pos.current.x)+Math.abs(p.y-pos.current.y)>3){setHint('Za daleko – budować można w promieniu 3 kratek');return}if(Math.round(pos.current.x)===p.x&&Math.round(pos.current.y)===p.y){setHint('Nie możesz postawić bloku pod sobą');return}if(blocked(p.x,p.y)){setHint('Nie można budować na tym polu');return}if(!count(selectedKey)){setHint('Nie masz już tego bloku');return}if(blocks.some(b=>b.x===p.x&&b.y===p.y)){setHint('To miejsce jest zajęte');return}try{await api('/game/world/place',token,{method:'POST',body:JSON.stringify({...p,itemKey:selectedKey,px:pos.current.x,py:pos.current.y})});setBlocks(v=>[...v,{...p,blockKey:selectedKey}]);onRefresh();setHint('Postawiono: '+name(selectedKey))}catch(e){setHint((e as Error).message)}};
  const onWorldDown=(e:React.PointerEvent<HTMLCanvasElement>)=>{
@@ -268,7 +320,7 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
    if(!deadRef.current&&blocked(Math.round(pos.current.x),Math.round(pos.current.y))){const bx=Math.round(pos.current.x),by=Math.round(pos.current.y);let f:any=null;for(let r=1;r<=6&&!f;r++)for(let ddy=-r;ddy<=r&&!f;ddy++)for(let ddx=-r;ddx<=r;ddx++){if(Math.max(Math.abs(ddx),Math.abs(ddy))===r&&!blocked(bx+ddx,by+ddy)){f={x:bx+ddx,y:by+ddy};break}}if(f)pos.current=f}
     if(len>.08&&!deadRef.current){
     const bounds=boundsFor(pos.current.x,pos.current.y);
-    const nx=pos.current.x+dx*.075*dt,ny=pos.current.y+dy*.075*dt;
+    const nx=pos.current.x+dx*(performance.now()<speedUntil.current?.115:.075)*dt,ny=pos.current.y+dy*(performance.now()<speedUntil.current?.115:.075)*dt;
     if(!blocked(Math.round(nx),Math.round(pos.current.y)))pos.current.x=Math.max(bounds.minX,Math.min(bounds.maxX,nx));
     if(!blocked(Math.round(pos.current.x),Math.round(ny)))pos.current.y=Math.max(bounds.minY,Math.min(bounds.maxY,ny));
     direction.current=Math.abs(dx)>Math.abs(dy)?{x:Math.sign(dx),y:0}:{x:0,y:Math.sign(dy)};
@@ -293,7 +345,7 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
    effectsRef.current=effectsRef.current.filter(e=>time-e.born<950);
    if(time-lastRegen.current>5000){lastRegen.current=time;if(!deadRef.current&&hpRef.current<100){const nv=Math.min(100,hpRef.current+3);hpRef.current=nv;setHp(nv)}}
    const camX=px*32-c.width/2,camY=py*32-c.height/2;
-   drawScene(ctx,c,{camX,camY,time,remSet,blocks,target,walking:len>.08,dir:direction.current,name:user.minecraftUsername||'Wędrowiec',marks:marksRef.current,px,py,skin:skinImage(user.minecraftUsername||'Steve'),mobs:mobsRef.current,chests:CHESTS,players:(onlineRef.current||[]).filter(p=>zoneAt(p.x,p.y)===zoneAt(px,py)),effects:effectsRef.current,swingAt:swingRef.current,hurtAt:hurtRef.current,light:lightRef.current});
+   drawScene(ctx,c,{camX,camY,time,remSet,blocks,target,walking:len>.08,dir:direction.current,name:user.minecraftUsername||'Wędrowiec',marks:marksRef.current,px,py,skin:skinImage(user.minecraftUsername||'Steve'),cape:walletRef.current.cape?capeImage(walletRef.current.cape):null,mobs:mobsRef.current,chests:CHESTS,players:(onlineRef.current||[]).filter(p=>zoneAt(p.x,p.y)===zoneAt(px,py)),effects:effectsRef.current,swingAt:swingRef.current,hurtAt:hurtRef.current,light:lightRef.current});
    if(time-lastHud.current>450){setCoords({x:Math.round(px),y:Math.round(py)});lastHud.current=time}
    if(len>.08&&time-lastSave.current>1300){onMove(Math.round(px),Math.round(py));lastSave.current=time}
    if(time-lastPresence.current>6000){lastPresence.current=time;api('/game/presence',token,{method:'POST',body:JSON.stringify({x:Math.round(px),y:Math.round(py),zone:zoneAt(px,py)})}).catch(()=>{})}
@@ -313,7 +365,7 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
     <div className="mc-hud-player"><b>{user.minecraftUsername||'Wędrowiec'}</b><span>♥ {Math.round(hp)}%</span><i><em style={{width:Math.max(0,Math.min(100,hp))+'%'}}/></i></div>
     <div className="mc-hud-bars"><span>♥ {Math.round(hp)}</span><span>🍗 {user.hunger}</span><span>⚡ {user.energy}</span><span>★ {user.experience} XP</span><span><Swords size={12}/> {weaponDmg} DMG</span>{inMine?<span className="mine-tag"><Pickaxe size={12}/> KOPALNIA • POZIOM {mineLevelAt(coords.x,coords.y)}</span>:null}</div>
    </div>
-   <button className="fullscreen-toggle" onClick={toggleFullscreen} title="Pełny ekran">{fullscreen?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
+   <button className="shop-toggle" onClick={()=>setShopOpen(true)} title="Sklep"><ShoppingBag size={16}/></button><button className="profile-toggle" onClick={()=>setProfileOpen(true)} title="Profil"><UserRound size={16}/></button><button className="logout-toggle" onClick={onLogout} title="Wyloguj"><LogOut size={16}/></button><button className="fullscreen-toggle" onClick={toggleFullscreen} title="Pełny ekran">{fullscreen?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
    <canvas ref={canvas} width={960} height={540} className="mmo-canvas rpg2d-canvas" onPointerDown={onWorldDown} onPointerUp={onWorldUp} onPointerCancel={onWorldUp}/>
    <div className="scene-vignette"/>
    <div className="joystick-area" onPointerDown={joystickStart} onPointerMove={e=>{if(e.buttons)joystickMove(e)}} onPointerUp={joystickEnd} onPointerCancel={joystickEnd}><div className="joy-ring"><div className="joy-knob" style={{transform:`translate(${joyVisual.x*27}px,${joyVisual.y*27}px)`}}/></div></div>
@@ -330,10 +382,12 @@ function World({user,token,inventory,onMove,onRefresh}:{user:User;token:string;i
   </div>
   <div className="mmo-hotbar-wrap"><div className="hotbar-caption"><span><Package size={13}/> PASEK PODRĘCZNY</span><span>{selectedKey&&(WEAPON_DAMAGE as any)[selectedKey]?'BROŃ: '+weaponDmg+' DMG':'WYBIERZ SLOT 1–9'}</span></div><div className="mmo-hotbar">{hotbar.map((k0,i)=>{const key=k0&&count(k0)>0?k0:null;return <button key={i} className={'hot-slot '+(selected===i?'chosen':'')} onClick={()=>setSelected(i)}><small>{i+1}</small><b className="hot-slot-texture">{key?<TextureIcon itemKey={key} itemName={name(key)} size={30}/>:<span className="empty-slot-plus">+</span>}</b><span>{key?count(key):''}</span></button>})}</div><div className="selected-item">{selectedKey?name(selectedKey):'Pusty slot'} <span>{selectedKey?'ILOŚĆ: '+count(selectedKey):'Otwórz ekwipunek, aby przypisać przedmiot'}</span></div></div>
   {hint&&<div className="game-hint" onAnimationEnd={()=>setHint('')}>{hint}</div>}
-  {bagOpen&&<Inventory nick={user.minecraftUsername} inventory={inventory} hotbar={hotbar} selected={selected} onSelect={setSelected} onAssign={(key,slot)=>{const next=[...hotbar];next[slot]=key;setHotbar(next);setSelected(slot);setHint('Przypisano do slotu '+(slot+1))}} recipes={recipes} onCraft={craft} onClose={()=>setBagOpen(false)}/>}
-  {npc&&<NpcDialog npc={npc} inventory={inventory} done={done} onTurn={turnIn} onClose={()=>setNpc(null)}/>}
+  {bagOpen&&<Inventory nick={user.minecraftUsername} cape={wallet.cape} inventory={inventory} hotbar={hotbar} selected={selected} onSelect={setSelected} onAssign={(key,slot)=>{const next=[...hotbar];next[slot]=key;setHotbar(next);setSelected(slot);setHint('Przypisano do slotu '+(slot+1))}} recipes={recipes} onCraft={craft} onClose={()=>setBagOpen(false)}/>}
+  {npc&&<NpcDialog npc={npc} inventory={inventory} done={done} recipes={recipes} onTurn={turnIn} onBuy={async(k:string)=>{try{const r=await api<any>('/game/npc/buy',token,{method:'POST',body:JSON.stringify({itemKey:k})});onRefresh();return r.message}catch(e){return (e as Error).message}}} onClose={()=>setNpc(null)}/>}
   
-  {mapOpen&&<WorldMap px={pos.current.x} py={pos.current.y} onClose={()=>setMapOpen(false)}/>}
+  {profileOpen&&<ProfileModal user={user} wallet={wallet} onClose={()=>setProfileOpen(false)}/>}
+   {shopOpen&&<ShopModal user={user} wallet={wallet} onExchange={exchange} onBuyCape={buyCape} onSendCode={sendCode} onVerify={verifyCode} onClose={()=>setShopOpen(false)}/>}
+   {mapOpen&&<WorldMap px={pos.current.x} py={pos.current.y} onClose={()=>setMapOpen(false)}/>}
    {chestId&&<ChestModal name={chestName} slots={chestSlots} note={chestNote} onDeposit={chestDeposit} onWithdraw={chestWithdraw} onClose={()=>setChestId(null)}/>}
   {dead&&<div className="death-overlay"><Skull size={54}/><h2>ZGINĄŁEŚ</h2><p>Za chwilę odrodzisz się we wsi…</p></div>}
  </section>;
@@ -348,7 +402,7 @@ function App(){
  const lastPos=useRef<{x:number;y:number}|null>(null);
  const move=useCallback((x:number,y:number)=>{lastPos.current={x,y}},[]);
  const flushPos=useCallback(()=>{const p=lastPos.current;if(!p||!token)return;lastPos.current=null;fetch(API+'/api/game/position',{method:'PUT',keepalive:true,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(p)}).catch(()=>{})},[token]);
- useEffect(()=>{if(!token)return;const id=window.setInterval(flushPos,5*60_000),hide=()=>{if(document.visibilityState==='hidden')flushPos()};window.addEventListener('pagehide',flushPos);document.addEventListener('visibilitychange',hide);return()=>{clearInterval(id);window.removeEventListener('pagehide',flushPos);document.removeEventListener('visibilitychange',hide);flushPos()}},[token,flushPos]);
+ useEffect(()=>{if(!token)return;const id=window.setInterval(flushPos,4000),hide=()=>{if(document.visibilityState==='hidden')flushPos()};window.addEventListener('pagehide',flushPos);document.addEventListener('visibilitychange',hide);return()=>{clearInterval(id);window.removeEventListener('pagehide',flushPos);document.removeEventListener('visibilitychange',hide);flushPos()}},[token,flushPos]);
  const claim=async(q:Quest)=>{try{const r=await api<{reward:number}>('/quests/'+q.id+'/claim',token,{method:'POST'});await refresh(token);flash('Odebrano '+r.reward+' MCOIN!')}catch(e){flash((e as Error).message)}};
  const buy=async(p:Product)=>{try{const r=await api<{message:string}>('/shop/'+p.id+'/buy',token,{method:'POST'});await refresh(token);flash(r.message)}catch(e){flash((e as Error).message)}};
  const link=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);try{const r=await api<{minecraftUsername:string}>('/link/minecraft',token,{method:'POST',body:JSON.stringify({code})});await refresh(token);setLinkOpen(false);setCode('');flash('Połączono: '+r.minecraftUsername)}catch(e){flash((e as Error).message)}finally{setBusy(false)}};
@@ -356,15 +410,7 @@ function App(){
  if(!token||!data)return <Auth onLogin={login}/>;
  const u=data.user;
  const nav:[Tab,string,any][]=[['world','Świat',Map],['profile','Profil',UserRound],['quests','Zadania',ScrollText],['shop','Sklep',ShoppingBag],['settings','Ustawienia',Settings]];
- return <div className="layout"><aside className="sidebar"><div className="logo"><span className="logo-icon"><Sparkles/></span>MINE<span>STARS</span></div><div className="nav-label">TWOJA PRZYGODA</div><nav>{nav.map(([id,label,Icon])=><button key={id} className={tab===id?'nav active':'nav'} onClick={()=>setTab(id)}><Icon size={18}/>{label}</button>)}</nav><div className="side-bottom"><div className="server"><i/> Serwer Minecraft <b>ONLINE</b></div><button className="nav logout" onClick={logout}><LogOut size={17}/> Wyloguj się</button><small>MINЕSTARS RPG • v2.0</small></div></aside>
- <main className="main"><header className="top"><div><span className="eyebrow">MINESTARS / {nav.find(n=>n[0]===tab)?.[1].toUpperCase()}</span><h1>{tab==='world'?'Twój świat':nav.find(n=>n[0]===tab)?.[1]}</h1></div><div className="top-right"><div className="coins"><Coins size={17}/><b>{u.mcoins.toLocaleString('pl-PL')}</b><span>MCOIN</span></div><div className="user-chip"><span>{(u.minecraftUsername||u.email).slice(0,1).toUpperCase()}</span><b>{u.minecraftUsername||u.email}</b></div></div></header>
- <div className="content">
- {tab==='world'&&<><div className="welcome"><div><span className="eyebrow">WITAJ W MINESTARS</span><h2>Witaj, <em>{u.minecraftUsername||'Wędrowcze'}</em></h2><p>Eksploruj świat, zbieraj przedmioty i rozwijaj swoją postać.</p></div><div className="level">POZIOM <b>{u.level}</b></div></div><World user={u} token={token} inventory={data.inventory} onMove={move} onRefresh={()=>refresh(token)}/><div className="stats">{[[Heart,'Zdrowie',u.health,'#e87878'],[Utensils,'Głód',u.hunger,'#e9b46b'],[Zap,'Energia',u.energy,'#d7c66c'],[Activity,'Doświadczenie',u.experience,'#9bdb70']].map(([Icon,label,val,color]:any)=><div className="stat" key={label}><Icon style={{color}}/><span>{label}</span><b>{val}{label==='Doświadczenie'?' XP':'%'}</b><div><i style={{width:Math.min(100,Number(val))+'%',background:color}}/></div></div>)}</div><div className="section-title"><h3>Szybki dostęp</h3></div><div className="quick"><button onClick={()=>setTab('profile')}><UserRound/> Profil postaci <ChevronRight/></button><button onClick={()=>setTab('quests')}><ScrollText/> Zadania <ChevronRight/></button><button onClick={()=>setTab('shop')}><ShoppingBag/> Sklep MCOIN <ChevronRight/></button></div></>}
- {tab==='profile'&&<><div className="profile-grid"><section className="profile-hero"><div className="eyebrow">TWOJA POSTAĆ</div>{u.minecraftUsername?<Skin nick={u.minecraftUsername}/>:<div className="no-skin"><UserRound size={60}/><p>Połącz konto Minecraft, aby zobaczyć skin.</p></div>}<h2>{u.minecraftUsername||'Niepołączona postać'}</h2><span>POZIOM {u.level} • WĘDROWIEC</span></section><section className="panel"><div className="eyebrow">STATYSTYKI</div><h2>Postęp postaci</h2>{[['Zdrowie',u.health,Heart],['Głód',u.hunger,Utensils],['Energia',u.energy,Zap],['Doświadczenie',u.experience,Activity]].map(([label,val,Icon]:any)=><div className="profile-stat" key={label}><span><Icon size={16}/>{label}</span><b>{val}{label==='Doświadczenie'?' XP':'%'}</b><div><i style={{width:Math.min(100,Number(val))+'%'}}/></div></div>)}<div className="wallet"><Coins/><div><small>PORTFEL</small><b>{u.mcoins.toLocaleString('pl-PL')} MCOIN</b></div></div></section></div><section className="panel inventory"><div className="section-title"><h3><Backpack/> Ekwipunek</h3><span>{data.inventory.length} typów przedmiotów</span></div><div className="items">{data.inventory.length?data.inventory.map(i=><div className={'item '+i.rarity} key={i.itemKey}><TextureIcon itemKey={i.itemKey} itemName={i.itemName} size={42}/><b>{i.itemName}</b><span>x{i.quantity}</span></div>):<p className="empty">Twój ekwipunek jest pusty. Wykonuj zadania lub odwiedź sklep.</p>}</div></section></>}
- {tab==='quests'&&<><div className="intro"><span className="eyebrow">ZDOBYWAJ NAGRODY</span><h2>Twoje zadania</h2><p>Ukończ cele i odbierz MCOIN na zakupy w sklepie.</p></div><div className="quest-list">{data.quests.map(q=><article className="quest" key={q.id}><div className="quest-icon"><Crown/></div><div className="quest-body"><h3>{q.title}</h3><p>{q.description}</p><div className="progress"><i style={{width:Math.min(100,q.progress/q.total*100)+'%'}}/></div><small>{q.progress} / {q.total}</small></div><div className="quest-action"><b><Coins size={15}/>{q.reward}</b>{q.claimed?<span className="claimed"><Check size={14}/> ODEBRANO</span>:q.done?<button className="primary" onClick={()=>claim(q)}>Odbierz</button>:<span className="in-progress">W TRAKCIE</span>}</div></article>)}</div></>}
- {tab==='shop'&&<><div className="intro"><span className="eyebrow">WYDAWAJ MCOIN</span><h2>Sklep MineStars</h2><p>Kosmetyczne dodatki i przedmioty dla Twojej postaci.</p></div><div className="shop-grid">{data.products.map(p=><article className="product" key={p.id}><div className={'product-art '+p.rarity}><TextureIcon itemKey={p.itemKey} itemName={p.name} size={64}/></div><span className="rarity-label">{p.rarity.toUpperCase()}</span><h3>{p.name}</h3><p>{p.description}</p><div className="product-buy"><b><Coins size={16}/>{p.price} MCOIN</b><button className="primary" disabled={u.mcoins<p.price} onClick={()=>buy(p)}>Kup</button></div></article>)}</div></>}
- {tab==='settings'&&<><div className="intro"><span className="eyebrow">KONTO I BEZPIECZEŃSTWO</span><h2>Ustawienia</h2><p>Zarządzaj kontem i połączeniem z Minecraft.</p></div><section className="panel setting"><div><b>Konto MineStars</b><span>{u.email}</span></div><span className="tag good">AKTYWNE</span></section><section className="panel setting"><div><b>Konto Minecraft</b><span>{u.minecraftUsername||'Nie połączono konta'}</span></div><button className="primary" onClick={()=>setLinkOpen(true)}>{u.minecraftUsername?'Zmień powiązanie':'Połącz konto'}</button></section><section className="panel setting"><div><b>Sesja</b><span>Wyloguj się z tego urządzenia.</span></div><button className="danger" onClick={logout}><LogOut size={16}/> Wyloguj</button></section></>}
- </div><footer>© MINESTARS • TWOJA PRZYGODA, TWOJE ZASADY</footer></main>
+ return <div className="game-only"><World user={u} token={token} inventory={data.inventory} onMove={move} onRefresh={()=>refresh(token)} onLogout={logout}/>
  {linkOpen&&<div className="modal-backdrop" onClick={()=>setLinkOpen(false)}><form className="modal" onSubmit={link} onClick={e=>e.stopPropagation()}><button type="button" className="modal-close" onClick={()=>setLinkOpen(false)}>×</button><div className="logo-icon"><Shield/></div><h2>Połącz konto Minecraft</h2><p>Wejdź na serwer, wpisz <code>/zajmij</code> i przepisz otrzymany kod.</p><input value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="KOD Z SERWERA" maxLength={32} required/><button className="primary wide" disabled={busy}>{busy?'Sprawdzanie…':'Połącz konto'}</button></form></div>}
  {toast&&<div className="toast">{toast}</div>}
  </div>;

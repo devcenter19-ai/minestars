@@ -1,5 +1,10 @@
 import mysql from 'mysql2/promise';
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// .env leży w katalogu backend, niezależnie od tego, skąd uruchomiono skrypt.
+dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env') });
 
 export const pool = mysql.createPool({
   host: process.env.DB_HOST,

@@ -7,6 +7,9 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { pool } from './db.js';
 import { withUser, loadUser } from './store.js';
+import crypto from 'node:crypto';
+import { sendMail, verifyMail, capeMail, assetUrl } from './mailer.js';
+import { decCode } from './vault.js';
 import { ITEMS, DROPS, TIERS, TOOL_NEED, QUESTS, matchRecipe, resourceAt, tileAt, isMine, CHESTS, MOB_TYPES, MOB_SPAWNS, WEAPON_DAMAGE, LOOT_TABLES, CHEST_SLOTS, MAX_STACK } from '../../src/shared/game.js';
 
 const app = express();
@@ -112,9 +115,21 @@ const worldReady = (async () => {
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 })();
-app.use('/api/game', (req,res,next)=>{ worldReady.then(()=>next()).catch(next); });
+app.use('/api/game', (req,res,next)=>{ schemaReady.then(()=>next()).catch(next); });
 
 
+const sha=s=>crypto.createHash('sha256').update(String(s)).digest('hex');
+const maskMail=e=>String(e).replace(/^(.).*(@.*)$/,(m,a,b)=>a+'***'+b);
+const isVerified=u=>!!u&&!!u.email_verified&&u.email_verified_for===u.email;
+const schemaReady=(async()=>{
+  await worldReady;
+  const [uc]=await pool.query("SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users'");
+  const un=new Set(uc.map(c=>c.name));
+  if(!un.has('email_verified')) await pool.query('ALTER TABLE users ADD COLUMN email_verified TINYINT NOT NULL DEFAULT 0');
+  if(!un.has('email_verified_for')) await pool.query('ALTER TABLE users ADD COLUMN email_verified_for VARCHAR(190) NULL');
+  await pool.query('CREATE TABLE IF NOT EXISTS cape_codes (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, cape_key VARCHAR(32) NOT NULL, code_enc TEXT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_cape_key (cape_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  await pool.query('CREATE TABLE IF NOT EXISTS email_verifications (user_id BIGINT NOT NULL PRIMARY KEY, code_hash CHAR(64) NOT NULL, email VARCHAR(190) NOT NULL, expires_at DATETIME NOT NULL, attempts INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+})();
 const itemMeta = key => ITEMS[key] || [key,'common'];
 // Dodaje przedmioty, dzieląc je na stosy po MAX_STACK sztuk.
 const grant = async (c,uid,key,qty) => {
@@ -250,7 +265,7 @@ app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
 app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
   const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y)), itemKey=String(req.body.itemKey||'');
   if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>30000||y>30000) return res.status(400).json({error:'Nieprawidłowe pole.'});
-  if(!['block-dirt','block-stone','block-wood'].includes(itemKey)) return res.status(400).json({error:'Tego przedmiotu nie można postawić.'});
+  if(!['block-dirt','block-stone','block-wood','torch'].includes(itemKey)) return res.status(400).json({error:'Tego przedmiotu nie można postawić.'});
   const px=Number(req.body.px),py=Number(req.body.py);
   if(!Number.isFinite(px)||!Number.isFinite(py)) return res.status(400).json({error:'Brak pozycji.'});
   if(Math.abs(x-px)+Math.abs(y-py)>3) return res.status(400).json({error:'Budować można tylko w promieniu 3 kratek.'});
@@ -523,6 +538,41 @@ app.post('/api/game/chest/withdraw',auth,asyncRoute(async(req,res)=>{
   res.json(out.body);
 }));
 
+app.post('/api/game/potion/use',auth,asyncRoute(async(req,res)=>{
+  const key=String(req.body.itemKey||'');
+  if(!['potion_heal','potion_speed'].includes(key)) return res.status(400).json({error:'To nie jest mikstura.'});
+  const c=await pool.getConnection();
+  try{
+    await c.beginTransaction();
+    if(await countItem(c,req.user.sub,key)<1){await c.rollback();return res.status(400).json({error:'Nie masz tej mikstury.'});}
+    await consume(c,req.user.sub,key,1);
+    if(key==='potion_heal') await c.execute('UPDATE users SET health=100 WHERE id=?',[req.user.sub]);
+    await c.commit();
+    res.json({success:true,effect:key==='potion_heal'?'heal':'speed',duration:key==='potion_speed'?60000:0});
+  }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
+const NPC_SHOP={potion_heal:{price:40,recipe:'potion_heal'},potion_speed:{price:55,recipe:'potion_speed'}};
+app.post('/api/game/npc/buy',auth,asyncRoute(async(req,res)=>{
+  const key=String(req.body.itemKey||''),offer=NPC_SHOP[key];
+  if(!offer) return res.status(404).json({error:'Joniczka tego nie sprzedaje.'});
+  const out=await withUser(req.user.sub,async data=>{
+    if(!data.recipes.includes(offer.recipe)) return {status:400,error:'Najpierw poznaj recepturę (zadania Joniczki).'};
+    const c=await pool.getConnection();
+    try{
+      await c.beginTransaction();
+      const [u]=await c.execute('SELECT mcoins FROM users WHERE id=? FOR UPDATE',[req.user.sub]);
+      if(!u[0]||u[0].mcoins<offer.price){await c.rollback();return {status:400,error:'Masz za mało MCOIN.'};}
+      await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[offer.price,req.user.sub]);
+      await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-offer.price,'Zakup u Joniczki: '+ITEMS[key][0]]);
+      await grant(c,req.user.sub,key,1);
+      await c.commit();
+      return {status:200,body:{success:true,message:'Kupiono: '+ITEMS[key][0]}};
+    }catch(e){await c.rollback();throw e;}finally{c.release();}
+  });
+  if(out.status!==200) return res.status(out.status).json({error:out.error});
+  res.json(out.body);
+}));
+
 app.post('/api/quests/:key/claim',auth,asyncRoute(async(req,res)=>{
   const c=await pool.getConnection();
   try{
@@ -540,6 +590,109 @@ app.post('/api/quests/:key/claim',auth,asyncRoute(async(req,res)=>{
   }catch(e){await c.rollback();throw e;}finally{c.release();}
 }));
 
+const CAPES={home:{name:'Peleryna Home',price:50}};
+app.get('/api/game/wallet',auth,asyncRoute(async(req,res)=>{
+  const d=loadUser(req.user.sub),u=await getUser(req.user.sub);
+  const [st]=await pool.execute('SELECT COUNT(*) AS n FROM cape_codes WHERE cape_key=?',['home']);
+  res.json({mcoins:u?u.mcoins:0,livicoins:d.livicoins||0,capes:d.capes||[],cape:d.cape||null,rate:1000,emailVerified:isVerified(u),email:u?maskMail(u.email):'',stock:Number(st[0].n)});
+}));
+app.post('/api/game/livicoin/exchange',auth,asyncRoute(async(req,res)=>{
+  const n=Math.floor(Number(req.body.amount));
+  if(!Number.isFinite(n)||n<1||n>100000) return res.status(400).json({error:'Podaj poprawną liczbę LiviCoinów.'});
+  const out=await withUser(req.user.sub,async data=>{
+    const c=await pool.getConnection();
+    try{
+      await c.beginTransaction();
+      const cost=n*1000;
+      const [u]=await c.execute('SELECT mcoins FROM users WHERE id=? FOR UPDATE',[req.user.sub]);
+      if(!u[0]||u[0].mcoins<cost){await c.rollback();return {status:400,error:'Potrzebujesz '+cost+' MCOIN.'};}
+      await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[cost,req.user.sub]);
+      await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-cost,'Wymiana na '+n+' LiviCoin']);
+      await c.commit();
+      data.livicoins=(data.livicoins||0)+n;
+      return {status:200,body:{success:true,livicoins:data.livicoins,message:'Wymieniono na '+n+' LiviCoin'}};
+    }catch(e){await c.rollback();throw e;}finally{c.release();}
+  });
+  if(out.status!==200) return res.status(out.status).json({error:out.error});
+  res.json(out.body);
+}));
+const mailLimiter=rateLimit({windowMs:10*60_000,limit:5,message:{error:'Za dużo prób. Spróbuj za kilka minut.'}});
+app.post('/api/game/email/send-code',auth,mailLimiter,asyncRoute(async(req,res)=>{
+  const u=await getUser(req.user.sub);
+  if(!u) return res.status(404).json({error:'Konto nie istnieje.'});
+  if(isVerified(u)) return res.json({success:true,already:true});
+  const code=String(crypto.randomInt(100000,1000000));
+  await pool.execute('REPLACE INTO email_verifications(user_id,code_hash,email,expires_at,attempts) VALUES(?,?,?,DATE_ADD(NOW(),INTERVAL 10 MINUTE),0)',[u.id,sha(code+':'+u.id),u.email]);
+  try{
+    const m=verifyMail({code,nick:u.minecraft_username});
+    await sendMail({to:u.email,subject:m.subject,html:m.html,text:m.text});
+  }catch(e){console.error('Mail (weryfikacja):',e.message);return res.status(502).json({error:'Nie udało się wysłać maila. Spróbuj później.'});}
+  res.json({success:true,message:'Wysłaliśmy kod na '+maskMail(u.email)+'. Jest ważny 10 minut.'});
+}));
+app.post('/api/game/email/verify',auth,asyncRoute(async(req,res)=>{
+  const code=String(req.body.code||'').trim();
+  if(!/^[0-9]{6}$/.test(code)) return res.status(400).json({error:'Kod ma 6 cyfr.'});
+  const u=await getUser(req.user.sub);
+  if(!u) return res.status(404).json({error:'Konto nie istnieje.'});
+  const [rows]=await pool.execute('SELECT code_hash,email,expires_at,attempts,(expires_at>NOW()) AS valid FROM email_verifications WHERE user_id=?',[u.id]);
+  const r=rows[0];
+  if(!r||!r.valid) return res.status(400).json({error:'Kod wygasł. Wyślij nowy.'});
+  if(r.email!==u.email) return res.status(400).json({error:'Adres e-mail się zmienił. Wyślij nowy kod.'});
+  if(r.attempts>=5) return res.status(429).json({error:'Za dużo błędnych prób. Wyślij nowy kod.'});
+  const a=Buffer.from(r.code_hash),b=Buffer.from(sha(code+':'+u.id));
+  if(a.length!==b.length||!crypto.timingSafeEqual(a,b)){
+    await pool.execute('UPDATE email_verifications SET attempts=attempts+1 WHERE user_id=?',[u.id]);
+    return res.status(400).json({error:'Nieprawidłowy kod.'});
+  }
+  await pool.execute('UPDATE users SET email_verified=1,email_verified_for=email WHERE id=?',[u.id]);
+  await pool.execute('DELETE FROM email_verifications WHERE user_id=?',[u.id]);
+  res.json({success:true});
+}));
+app.post('/api/game/cape/buy',auth,asyncRoute(async(req,res)=>{
+  const key=String(req.body.cape||''),cape=CAPES[key];
+  if(!cape) return res.status(404).json({error:'Nie ma takiej pelerynki.'});
+  const u=await getUser(req.user.sub);
+  if(!u) return res.status(404).json({error:'Konto nie istnieje.'});
+  if(!isVerified(u)) return res.status(403).json({error:'Najpierw potwierdź adres e-mail.'});
+  const out=await withUser(req.user.sub,async data=>{
+    data.capes=data.capes||[];
+    if(data.capes.includes(key)) return {status:409,error:'Już masz tę pelerynkę.'};
+    if((data.livicoins||0)<cape.price) return {status:400,error:'Potrzebujesz '+cape.price+' LiviCoin.'};
+    const c=await pool.getConnection();
+    try{
+      await c.beginTransaction();
+      const [rows]=await c.execute('SELECT id,code_enc FROM cape_codes WHERE cape_key=? ORDER BY id LIMIT 1 FOR UPDATE',[key]);
+      if(!rows[0]){await c.rollback();return {status:503,error:'Chwilowo brak kodów tej pelerynki. Spróbuj później.'};}
+      let code;
+      try{code=decCode(rows[0].code_enc);}catch(e){console.error('Odszyfrowanie kodu:',e.message);await c.rollback();return {status:500,error:'Błąd kodu pelerynki. Skontaktuj się z administracją.'};}
+      await c.execute('DELETE FROM cape_codes WHERE id=?',[rows[0].id]);
+      const m=capeMail({code,capeName:cape.name,nick:u.minecraft_username,image:assetUrl('pele_home.png')});
+      await sendMail({to:u.email,subject:m.subject,html:m.html,text:m.text});
+      await c.commit();
+    }catch(e){
+      try{await c.rollback();}catch{}
+      console.error('Zakup peleryny:',e.message);
+      return {status:502,error:'Nie udało się wysłać maila z kodem. LiviCoiny nie zostały pobrane.'};
+    }finally{c.release();}
+    data.livicoins-=cape.price;
+    data.capes.push(key);
+    data.cape=key;
+    const [st]=await pool.execute('SELECT COUNT(*) AS n FROM cape_codes WHERE cape_key=?',[key]);
+    return {status:200,body:{success:true,livicoins:data.livicoins,capes:data.capes,cape:data.cape,stock:Number(st[0].n),message:'Kupiono: '+cape.name+'. Kod wysłaliśmy na '+maskMail(u.email)+'.'}};
+  });
+  if(out.status!==200) return res.status(out.status).json({error:out.error});
+  res.json(out.body);
+}));
+app.post('/api/game/cape/equip',auth,asyncRoute(async(req,res)=>{
+  const key=req.body.cape===null||req.body.cape===''?null:String(req.body.cape);
+  const out=await withUser(req.user.sub,async data=>{
+    if(key!==null&&!(data.capes||[]).includes(key)) return {status:400,error:'Nie masz tej pelerynki.'};
+    data.cape=key;
+    return {status:200,body:{success:true,cape:data.cape}};
+  });
+  if(out.status!==200) return res.status(out.status).json({error:out.error});
+  res.json(out.body);
+}));
 app.post('/api/shop/:id/buy',auth,asyncRoute(async(req,res)=>{
   const id=Number(req.params.id);if(!Number.isInteger(id)||id<1)return res.status(400).json({error:'Nieprawid³owy produkt.'});
   const c=await pool.getConnection();
