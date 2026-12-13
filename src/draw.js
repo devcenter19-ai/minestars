@@ -1,4 +1,4 @@
-﻿import { NPCS, STRUCTS, tileAt, resourceAt, hash, isRiver, biome, isMine, CHESTS, MOB_TYPES, isInterior, interiorAt, interiorNpcSpot, interiorOrigin, INT_W, INT_H, MINE_OFFSET, MINE_W, MINE_H, mountainTier } from './shared/game.js';
+import { NPCS, STRUCTS, CROP_GROW_MS, CRYPT_GATE, tileAt, resourceAt, hash, isRiver, biome, isMine, CHESTS, MOB_TYPES, isInterior, interiorAt, interiorNpcSpot, interiorOrigin, INT_W, INT_H, MINE_OFFSET, MINE_W, MINE_H, mountainTier, mountainLevel, mountainRocky } from './shared/game.js';
 // Styl: top-down pixel art (jak w Minecraft Legends / Stardew): plamy trawy, pomaraĹ„czowe Ĺ›cieĹĽki,
 // fioletowa rzeka z liliami, stragany z kolorowÄ… markizÄ…, postacie chibi z obrysem.
 const T = 32; // kafel 32px, piksel tekstury = 2px
@@ -46,6 +46,8 @@ function build() {
     dirt: P(['#866043', '#7a553a', '#8f6a4b', '#6f4c33', '#80593d'], 5),
     path: [0, 1, 2, 3].map(i => mk((x, y, r) => { const q = r(); return q < .7 ? '#c98f4e' : q < .82 ? '#bf8544' : q < .92 ? '#d49c5a' : '#b57a3c'; }, 40 + i)),
     stone: P(stone, 7), cave: P(['#3c3c40', '#434347', '#37373b', '#3c3c40'], 8),
+    cliffTop: mk((x, y, r) => { const q = r(); if (hash(x * 3 + 11, y * 7 + 5) > .93) return '#6e6e75'; if (hash(x + 7, y + 13) > .975) return '#a9a9b0'; return q < .5 ? '#909097' : q < .8 ? '#98989f' : '#88888f'; }, 220),
+    cliffSide: mk((x, y, r) => { const q = r(); if (y % 7 === 0) return '#4b4b53'; if (y % 7 === 6) return '#6f6f77'; if (hash(x * 5 + 3, y * 9 + 1) > .93) return '#45454d'; return q < .5 ? '#5c5c64' : q < .8 ? '#65656d' : '#54545c'; }, 221),
     // Skalne podĹ‚oĹĽe gĂłr: jasny kamieĹ„ z pÄ™kniÄ™ciami, ĹĽwirem i ciemniejszymi pĹ‚atami.
     // Skalne podĹ‚oĹĽe gĂłr: 3 piÄ™tra kamienia, im wyĹĽej tym ciemniejsze bloki.
     rockTier: [['#a3a3aa', '#ababb2', '#98989f', '#b2b2b9'], ['#86868e', '#8e8e96', '#7b7b83', '#96969e'], ['#686870', '#707078', '#5f5f67', '#787880']].map((pal, ti) => [0, 1, 2, 3].map(i => mk((x, y, r) => {
@@ -73,7 +75,12 @@ function build() {
     dirtB: P(['#7a553a', '#866043', '#6f4c33', '#8f6a4b'], 85),
   };
 }
-const COWS = [{ x: 5, y: 17, k: 'cow', ph: 0 }, { x: 19, y: 6, k: 'pig', ph: 2 }, { x: 31, y: 15, k: 'cow', ph: 4 }, { x: 6, y: 5, k: 'sheep', ph: 1 }, { x: 9, y: 16, k: 'pig', ph: 3 }];
+const COWS = [
+  { x: 5, y: 17, k: 'cow', ph: 0 }, { x: 19, y: 6, k: 'pig', ph: 2 }, { x: 31, y: 15, k: 'cow', ph: 4 },
+  { x: 6, y: 5, k: 'sheep', ph: 1 }, { x: 9, y: 16, k: 'pig', ph: 3 }, { x: 14, y: 21, k: 'chicken', ph: 1 },
+  { x: 22, y: 12, k: 'chicken', ph: 3 }, { x: 27, y: 24, k: 'sheep', ph: 0 }, { x: 34, y: 9, k: 'cow', ph: 2 },
+  { x: 41, y: 27, k: 'pig', ph: 1 }, { x: 52, y: 12, k: 'chicken', ph: 2 }, { x: 60, y: 20, k: 'cow', ph: 0 },
+  { x: 66, y: 34, k: 'sheep', ph: 4 }, { x: 12, y: 34, k: 'cow', ph: 3 }, { x: 25, y: 38, k: 'chicken', ph: 0 }];
 // Dekoracyjni mieszkaĹ„cy (bez interakcji) â€“ oĹĽywiajÄ… wioskÄ™ jak na zdjÄ™ciu
 const AMB = [
   { x: 12.5, y: 14, ax: 2.6, ay: 0, sp: .0004, ph: 0, color: '#8a5a32' },
@@ -86,7 +93,7 @@ const scratch = (w, h) => { if (!SC || SC.a.width < w || SC.a.height < h) { cons
 
 export function drawScene(ctx, c, o) {
   TX = TX || build(); const X = TX;
-  const { time, remSet, blocks, target, walking, dir, name, marks, px, py, skin, mobs, chests, players, effects, swingAt, hurtAt, light, cape } = o;
+  const { time, remSet, blocks, fills, crops, cryptOpen, weather, particles, target, walking, dir, name, marks, px, py, skin, mobs, chests, players, effects, swingAt, hurtAt, light, cape, day } = o;
   const cx0 = Math.round((px + .5) * T - c.width / 2), cy0 = Math.round((py + .5) * T - c.height / 2);
   let g = ctx; // aktualny kontekst (gĹ‚Ăłwny albo bufor obrysu)
   const R = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), w, h); };
@@ -112,7 +119,7 @@ export function drawScene(ctx, c, o) {
   const objs = [], decks = [];
 
   // ---------- elementy terenu ----------
-  const groundTone = (wx, wy) => { if (biome(wx, wy) === 'forest') return 3; const n = sn(wx * .16 + 3, wy * .16) * .8 + sn(wx * .5, wy * .5) * .2; return n < .4 ? 2 : n > .6 ? 0 : 1; };
+  const groundTone = (wx, wy) => { const bb = biome(wx, wy); if (bb === 'meadow') return 0; if (bb === 'forest') return 3; const n = sn(wx * .16 + 3, wy * .16) * .8 + sn(wx * .5, wy * .5) * .2; return n < .4 ? 2 : n > .6 ? 0 : 1; };
   const jag = (sx, sy, side, col, depth, seed) => { // poszarpany brzeg (trawa wchodzÄ…ca na Ĺ›cieĹĽkÄ™)
     for (let i = 0; i < T; i += 4) { const d = depth + (hash(seed + i, side * 7) > .5 ? 2 : 0); if (side === 0) R(sx + i, sy, 4, d, col); else if (side === 1) R(sx + i, sy + T - d, 4, d, col); else if (side === 2) R(sx, sy + i, d, 4, col); else R(sx + T - d, sy + i, d, 4, col); }
   };
@@ -158,22 +165,20 @@ export function drawScene(ctx, c, o) {
     g.fillStyle = OUT; if (!up) g.fillRect(sx, sy - 9, T, 2); if (!dn) g.fillRect(sx, sy + 30, T, 2); if (!lf) g.fillRect(sx - 1, sy - 9, 2, T + 11); if (!rt) g.fillRect(sx + T - 1, sy - 9, 2, T + 11);
   };
   // GĹ‚az: zaokrÄ…glona skaĹ‚a z cieniem i ĹĽyĹ‚kÄ… rudy zamiast peĹ‚nego bloku.
+  // Głaz: blok kamienia z górną płaszczyzną, bokiem i cieniem (styl Minecrafta).
+  // Głaz: blok kamienia z górną płaszczyzną, bokiem i cieniem (styl Minecrafta).
   const boulder = (sx, sy, wx, wy, kind) => {
-    const h = hash(wx * 3.7, wy * 5.1), w = 20 + Math.round(h * 8), hh = 15 + Math.round(hash(wx, wy * 2) * 6);
-    const cx = sx + T / 2, by = sy + T - 2, top = by - hh;
-    shadow(cx, by + 2, w * .55);
-    g.fillStyle = '#2b2b30';
-    g.beginPath(); g.ellipse(cx, by - hh / 2, w / 2 + 2, hh / 2 + 2, 0, 0, 7); g.fill();
-    const tier = mountainTier(wx, wy) || 1;
-    const base = kind === 'coal_ore' ? ['#8c8c94', '#73737b', '#585860'][tier - 1] : ['#b0b0b7', '#97979f', '#7c7c84'][tier - 1];
-    g.fillStyle = base; g.beginPath(); g.ellipse(cx, by - hh / 2, w / 2, hh / 2, 0, 0, 7); g.fill();
-    g.fillStyle = ['#c4c4ca', '#ababb2', '#9090 98'][tier - 1].replace(' ', ''); g.beginPath(); g.ellipse(cx - w * .12, top + hh * .22, w * .3, hh * .22, 0, 0, 7); g.fill();
-    g.fillStyle = ['#8e8e96', '#76767e', '#5c5c64'][tier - 1]; g.beginPath(); g.ellipse(cx + w * .16, by - hh * .3, w * .26, hh * .2, 0, 0, 7); g.fill();
-    if (kind === 'coal_ore') {
-      for (let i = 0; i < 5; i++) { const px = cx - w * .3 + hash(wx + i * 3, wy) * w * .6, py = top + hh * .3 + hash(wx, wy + i * 5) * hh * .5; R(px, py, 4, 4, '#1b1b1b'); R(px, py, 2, 2, '#3a3a3a'); }
-    } else {
-      for (let i = 0; i < 3; i++) { const px = cx - w * .25 + hash(wx + i * 7, wy) * w * .5, py = top + hh * .35 + hash(wx, wy + i * 3) * hh * .4; R(px, py, 3, 3, '#65656c'); }
-    }
+    const lvl = mountainLevel(wx, wy) || 1;
+    const h = hash(wx * 3.1, wy * 5.7);
+    const tex = kind === 'coal_ore' ? X.coal_ore : (h > .55 ? X.stoneB : X.stoneC);
+    const dark = Math.min(.38, (lvl - 1) * .07);
+    shadow(sx + 17, sy + 31, 14);
+    img(tex, sx + 2, sy - 6, 28, 26);
+    R(sx + 2, sy - 6, 28, 2, '#ffffff38');
+    R(sx + 2, sy - 6, 2, 26, '#ffffff1c');
+    R(sx + 28, sy - 6, 2, 26, '#0000003a');
+    R(sx + 2, sy + 18, 28, 4, '#00000055');
+    if (dark > 0) { g.globalAlpha = dark; R(sx + 2, sy - 6, 28, 26, '#000'); g.globalAlpha = 1; }
   };
   const tree = (sx, sy, v, wx, wy) => {
     shadow(sx + 16, sy + 31, 22);
@@ -332,12 +337,13 @@ export function drawScene(ctx, c, o) {
         R(-14, -22, 28, 15, body[0]); R(-14, -22, 28, 3, body[1]); R(-14, -10, 28, 3, body[2]);
         if (k.k === 'cow') { R(-10, -20, 8, 7, '#ece4d4'); R(2, -16, 7, 6, '#ece4d4'); }
         if (k.k === 'sheep') { R(-14, -24, 28, 4, '#fff'); R(-16, -20, 3, 9, '#f4f4f4'); }
-        const hc = k.k === 'pig' ? '#f4a8b0' : k.k === 'sheep' ? '#d9b79a' : '#5a3c2a';
+        const hc = k.k === 'pig' ? '#f4a8b0' : k.k === 'sheep' ? '#d9b79a' : k.k === 'chicken' ? '#f7f7f2' : '#5a3c2a';
         R(10, -30, 16, 15, hc); R(10, -30, 16, 3, shade(hc, 1.15));
         R(12, -25, 3, 3, '#111'); R(20, -25, 3, 3, '#111');
         if (k.k === 'pig') { R(21, -22, 7, 6, '#e07880'); R(23, -20, 2, 2, '#7a3a40'); R(26, -20, 2, 2, '#7a3a40'); }
         if (k.k === 'cow') { R(22, -22, 6, 6, '#e8c0b8'); R(8, -34, 3, 6, '#e0d8c0'); R(24, -34, 3, 6, '#e0d8c0'); }
         if (k.k === 'sheep') { R(10, -32, 16, 4, '#fff'); }
+        if (k.k === 'chicken') { R(16, -22, 5, 5, '#e8a13a'); R(13, -28, 3, 3, '#d33'); R(20, -28, 3, 3, '#d33'); }
         return;
       }
       if (k.k === 'pig') {
@@ -352,6 +358,26 @@ export function drawScene(ctx, c, o) {
         R(-16, -18, 3, 8, '#4a2c16'); for (const lx of [-11, -4, 4, 9]) R(lx, -5 + (lx % 2 ? leg : -leg), 4, 5, '#3a2210');
       }
     });
+  };
+  const furnaceSprite = (sx, sy) => {
+    shadow(sx + 16, sy + 30, 16);
+    R(sx + 1, sy - 4, 30, 32, OUT); R(sx + 2, sy - 3, 28, 30, '#8a8a90');
+    R(sx + 4, sy - 1, 24, 26, '#6e6e74'); R(sx + 7, sy + 8, 18, 12, '#2a2a2a');
+    R(sx + 9, sy + 12, 14, 6, '#ff9a2a'); R(sx + 2, sy - 3, 28, 2, '#a8a8ae');
+  };
+  const tableSprite = (sx, sy) => {
+    shadow(sx + 16, sy + 30, 16);
+    img(X.planks, sx + 1, sy - 2, 30, 20);
+    R(sx + 1, sy + 16, 30, 5, '#00000055');
+    R(sx + 4, sy + 2, 24, 2, '#ffffff2e');
+    R(sx + 5, sy + 20, 3, 10, '#8a6135'); R(sx + 24, sy + 20, 3, 10, '#8a6135');
+    R(sx + 9, sy + 4, 4, 4, '#e8c860'); R(sx + 18, sy + 4, 4, 4, '#c94a3a');
+  };
+  const bedSprite = (sx, sy) => {
+    shadow(sx + 16, sy + 30, 16);
+    R(sx + 2, sy + 6, 28, 20, OUT); R(sx + 3, sy + 7, 26, 18, '#c94a3a');
+    R(sx + 3, sy + 7, 26, 7, '#f2f2f2');
+    R(sx + 6, sy + 8, 10, 5, '#e2e2e2');
   };
   const chestSprite = ch => {
     const x = ch.x * T - cx0 + 16, y = ch.y * T - cy0 + 30;
@@ -464,27 +490,31 @@ export function drawScene(ctx, c, o) {
       const pc = n => tileAt(wx + n[0], wy + n[1]); if (pc([0, -1]) !== 'path') jag(sx, sy, 0, gcol, 2, wx); if (pc([0, 1]) !== 'path') jag(sx, sy, 1, gcol, 2, wx + 40); if (pc([-1, 0]) !== 'path') jag(sx, sy, 2, gcol, 2, wy); if (pc([1, 0]) !== 'path') jag(sx, sy, 3, gcol, 2, wy + 40);
     } else if (t === 'sand') img(X.sand, sx, sy);
     else if (t === 'cave') {
-      // Tarasy: płaszczyzna szczytu uniesiona o piętro, pod nią widoczna ściana klifu.
-      const tier = mountainTier(wx, wy) || 1;
-      const STEP = 9, lift = (tier - 1) * STEP, topY = sy - lift;
-      const rocky = tier >= 3 || hash(wx * 3 + 1, wy * 7 + 2) > .86;
-      const below = mountainTier(wx, wy + 1);
-      const wallH = below < tier ? lift - (below ? (below - 1) * STEP : 0) : 0;
-      if (wallH > 0) {
-        rep(rocky ? X.stoneC : X.dirtB, sx, topY + T, T, wallH);
-        R(sx, topY + T, T, 3, rocky ? '#ffffff1c' : '#5c8f38');
-        R(sx, topY + T + wallH - 3, T, 3, '#00000045');
-        R(sx, topY + T, 2, wallH, '#00000033');
-        R(sx + T - 2, topY + T, 2, wallH, '#ffffff14');
-        if (!rocky) for (let i = 2; i < T - 2; i += 7) R(sx + i, topY + T + 3, 3, 2 + (hash(wx * 5 + i, wy) * 3 | 0), '#4a7a2e');
+      // Blok 3/4: górna płaszczyzna, przednia ściana i prawy bok (jak na zdjęciu).
+      const lvl = mountainLevel(wx, wy) || 1, STEP = 24, lift = (lvl - 1) * STEP, topY = sy - lift;
+      const rocky = mountainRocky(wx, wy);
+      const topTex = rocky ? X.cliffTop : X.grass[tone][(v * 4) | 0];
+      const sideTex = rocky ? X.cliffSide : X.dirt;
+      const up = mountainLevel(wx, wy - 1) || 0, dn = mountainLevel(wx, wy + 1) || 0;
+      const lf = mountainLevel(wx - 1, wy) || 0, rt = mountainLevel(wx + 1, wy) || 0;
+      if (dn < lvl) {
+        const wh = Math.min(2, lvl - dn) * STEP;
+        rep(sideTex, sx, topY + T, T, wh);
+        if (!rocky) R(sx, topY + T, T, 4, '#5f9a3a');
+        R(sx, topY + T + wh - 3, T, 3, '#00000055');
+
       }
-      if (rocky) img(X.rockTier[tier - 1][(v * 4) | 0], sx, topY);
-      else img(X.grass[tone][(v * 4) | 0], sx, topY);
-      if (rocky && hash(wx * 7 + 3, wy * 11 + 5) > .94) { R(sx + 9, topY + 7, 5, 3, '#5d5d65'); R(sx + 20, topY + 21, 6, 3, '#5d5d65'); }
-      else if (!rocky && hash(wx * 5 + 2, wy * 9 + 4) > .9) tuft(sx, topY, wx * 3 + wy);
-      const upTier = mountainTier(wx, wy - 1);
-      if (upTier && upTier < tier) R(sx, topY, T, 2, '#ffffff22');
-      if ((mountainTier(wx + 1, wy) || 0) < tier) R(sx + T - 3, topY, 3, T, '#00000026');
+      if (rt < lvl) {
+        const rw = 8;
+        rep(sideTex, sx + T, topY + 4, rw, T - 4);
+        if (!rocky) R(sx + T, topY + 4, rw, 3, '#5f9a3a');
+        R(sx + T + rw - 1, topY + 4, 1, T - 4, '#00000055');
+      }
+      img(topTex, sx, topY);
+      if (up < lvl) R(sx, topY, T, 2, '#ffffff30');
+      if (lf < lvl) R(sx, topY, 2, T, '#00000030');
+      if (!rocky && hash(wx * 5 + 2, wy * 9 + 4) > .9) tuft(sx, topY, wx * 3 + wy);
+      if (rocky && hash(wx * 3 + 5, wy * 7 + 2) > .92) { R(sx + 10, topY + 9, 6, 4, '#5e5e66'); R(sx + 20, topY + 22, 5, 3, '#5e5e66'); }
     }
     else if (t === 'farm') farmTile(sx, sy, wx, wy);
     else {
@@ -492,11 +522,25 @@ export function drawScene(ctx, c, o) {
       if (t === 'flower') { const cs = ['#f4e04a', '#4a8ae8', '#e84a4a', '#f4f4f4', '#f08a2a']; flower(sx + 5, sy + 6, cs[(v * 977 | 0) % 5]); flower(sx + 18, sy + 14, cs[(v * 311 | 0) % 5]); flower(sx + 10, sy + 21, cs[(v * 53 | 0) % 5]); }
       else if (hash(wx * 3 + 1, wy * 5) > .975) { flower(sx + 12, sy + 10, '#f4e04a'); }
       else if (hash(wx * 5 + 3, wy * 2) > .93 && t === 'grass') tuft(sx, sy, wx * 3 + wy);
+      const bb = biome(wx, wy);
+      if (bb === 'jungle') { R(sx, sy, T, T, '#0a3a1266'); if (hash(wx * 7 + 1, wy * 5 + 2) > .82) { R(sx + 6, sy + 4, 3, 18, '#2f7a2a'); R(sx + 20, sy + 10, 3, 16, '#3c8a33'); } }
+      if (bb === 'meadow') { R(sx, sy, T, T, '#a6d84e1e'); if (hash(wx * 13 + 5, wy * 7 + 3) > .6) flower(sx + 4, sy + 5, ['#f4e04a', '#e84a4a', '#f4f4f4'][(v * 977 | 0) % 3]); if (hash(wx * 7 + 2, wy * 11 + 6) > .72) flower(sx + 18, sy + 17, ['#4a8ae8', '#f08a2a', '#f4e04a'][(v * 311 | 0) % 3]); }
+      if (bb === 'badlands') { R(sx, sy, T, T, '#a8552066'); if (hash(wx * 3 + 4, wy) > .6) { R(sx, sy + 8, T, 4, '#8a3f18aa'); R(sx, sy + 22, T, 3, '#c97a3aaa'); } }
+    }
+    if (remSet.has(wx + ',' + wy)) {
+      // wykopana kratka: widoczny dół (ziemia + cień)
+      rep(X.dirt, sx, sy, T, T);
+      R(sx + 2, sy + 2, T - 4, T - 4, '#35261a');
+      R(sx + 2, sy + 2, T - 4, 6, '#1d1409');
+      R(sx + 2, sy + T - 8, T - 4, 6, '#7a5a3a');
+      R(sx + 2, sy + 2, 6, T - 4, '#1d1409');
+      R(sx + T - 8, sy + 2, 6, T - 4, '#4a3520');
+      R(sx + 9, sy + 10, T - 18, T - 18, '#00000055');
     }
     const r = res(wx, wy);
     if (r === 'flower') { flower(sx + 5, sy + 6, ['#e84a4a', '#4a8ae8', '#f4e04a'][(v * 977 | 0) % 3]); flower(sx + 17, sy + 15, '#f4f4f4'); }
-    else if (r === 'tree') objs.push({ y: wy, f: () => tree(sx, sy, v, wx, wy) });
-    else if (r && t === 'cave') { const bl = ((mountainTier(wx, wy) || 1) - 1) * 9; objs.push({ y: wy, f: () => boulder(sx, sy - bl, wx, wy, r) }); }
+    else if (r === 'tree') { const tl = ((mountainLevel(wx, wy) || 1) - 1) * 18; objs.push({ y: wy, f: () => tree(sx, sy - (t === 'cave' ? tl : 0), v, wx, wy) }); }
+    else if (r && t === 'cave') { if (!mountainRocky(wx, wy)) { const bl = ((mountainLevel(wx, wy) || 1) - 1) * 24; objs.push({ y: wy, f: () => boulder(sx, sy - bl, wx, wy, r) }); } }
     else if (r) {
       const tex = r === 'stone' ? (hash(wx * 7, wy * 3) > .5 ? X.stoneB : X.stoneC) : (X[r] || X.stone);
       objs.push({ y: wy, f: () => block(sx, sy, tex, wx, wy) });
@@ -504,7 +548,54 @@ export function drawScene(ctx, c, o) {
   }
   decks.forEach(f => f());
   if (target) { g.strokeStyle = '#fff'; g.globalAlpha = .6 + .3 * Math.sin(time * .01); g.lineWidth = 2; g.strokeRect(target.x * T - cx0 + 1, target.y * T - cy0 + 1, 30, 30); g.globalAlpha = 1; }
-  blocks.forEach(b => { const sx = b.x * T - cx0, sy = b.y * T - cy0; if (sx < -40 || sy < -60 || sx > c.width + 40 || sy > c.height + 40) return; const tex = b.blockKey === 'block-stone' ? (hash(b.x, b.y) > .5 ? X.cobble : X.stoneB) : b.blockKey === 'block-wood' ? X.planks : (hash(b.x, b.y) > .5 ? X.dirtB : X.dirt); objs.push({ y: b.y, f: () => b.blockKey === 'torch' ? torch(sx, sy, { x: b.x }) : block(sx, sy, tex, b.x, b.y) }); });
+  (fills || []).forEach(b => {
+    const sx = b.x * T - cx0, sy = b.y * T - cy0;
+    if (sx < -40 || sy < -40 || sx > c.width + 40 || sy > c.height + 40) return;
+    const tex = b.blockKey === 'block-stone' ? X.stoneB : b.blockKey === 'block-wood' ? X.planks : X.dirt;
+    img(tex, sx, sy); R(sx, sy, T, T, '#00000012'); R(sx, sy + T - 3, T, 3, '#00000033');
+  });
+  {
+    const m = o.mine ? o.mine.current : null;
+    if (m && m.end > m.start) {
+      const pct = Math.max(0, Math.min(1, (time - m.start) / (m.end - m.start)));
+      const bx = m.x * T - cx0 + 3, by = m.y * T - cy0 - 14, bw = T - 6, bh = 6;
+      R(bx - 1, by - 1, bw + 2, bh + 2, OUT);
+      for (let i = 0; i < 10; i++) R(bx + i * bw / 10, by, bw / 10 - 0.6, bh, pct * 10 > i ? '#8ce070' : '#2a2a2a');
+      const cracks = Math.floor(pct * 5);
+      for (let i = 0; i < cracks; i++) {
+        const ox = m.x * T - cx0 + 6 + ((i * 7) % 20), oy = m.y * T - cy0 + 6 + ((i * 11) % 20);
+        R(ox, oy, 2, 6, '#00000066'); R(ox + 2, oy + 4, 4, 2, '#00000066');
+      }
+    }
+  }
+  if (!cryptOpen && isMine(px, py)) {
+    const gx = CRYPT_GATE.x * T - cx0, gy = CRYPT_GATE.y * T - cy0;
+    if (gx > -40 && gy > -40 && gx < c.width + 40 && gy < c.height + 40) {
+      R(gx, gy + T - 6, T, 6, '#3a2a18');
+      for (let i = 0; i < 4; i++) R(gx + 4 + i * 8, gy, 3, T - 4, '#7a5a34');
+      R(gx + 2, gy + 6, T - 4, 3, '#a8844c');
+    }
+  }
+  (crops || []).forEach(c => {
+    const sx = c.x * T - cx0, sy = c.y * T - cy0;
+    if (sx < -30 || sy < -30 || sx > c.width + 30 || sy > c.height + 30) return;
+    const ripe = time - c.t >= CROP_GROW_MS;
+    if (ripe) {
+      R(sx + 8, sy + 10, 2, 18, '#b8a040'); R(sx + 15, sy + 8, 2, 20, '#c8ae48'); R(sx + 22, sy + 12, 2, 16, '#b8a040');
+      R(sx + 6, sy + 8, 6, 3, '#e8d24a'); R(sx + 13, sy + 6, 6, 3, '#f0dc5a'); R(sx + 20, sy + 10, 6, 3, '#e8d24a');
+      R(sx + 7, sy + 24, 18, 2, '#8a7a30');
+    } else {
+      R(sx + 14, sy + 18, 2, 9, '#4a8a2a'); R(sx + 10, sy + 15, 4, 3, '#6ab040'); R(sx + 18, sy + 17, 4, 3, '#6ab040');
+    }
+  });
+  (particles || []).forEach(p => {
+    const age = (time - p.born) / 700;
+    if (age < 0 || age > 1) return;
+    g.globalAlpha = 1 - age;
+    R(p.x * T - cx0, p.y * T - cy0, 4, 4, p.color);
+    g.globalAlpha = 1;
+  });
+  blocks.forEach(b => { const sx = b.x * T - cx0, sy = b.y * T - cy0; if (sx < -40 || sy < -60 || sx > c.width + 40 || sy > c.height + 40) return; const tex = b.blockKey === 'block-stone' ? (hash(b.x, b.y) > .5 ? X.cobble : X.stoneB) : b.blockKey === 'block-wood' ? X.planks : (hash(b.x, b.y) > .5 ? X.dirtB : X.dirt); objs.push({ y: b.y, f: () => b.blockKey === 'torch' ? torch(sx, sy, { x: b.x }) : b.blockKey === 'alchemy_table' ? tableSprite(sx, sy) : b.blockKey === 'crafting_table' ? tableSprite(sx, sy) : b.blockKey === 'bed' ? bedSprite(sx, sy) : b.blockKey === 'furnace' ? furnaceSprite(sx, sy) : block(sx, sy, tex, b.x, b.y) }); });
   (chests || []).forEach(ch => { if (ch.x !== undefined && ch.y !== undefined && (!locMask || locMask(ch.x, ch.y))) objs.push({ y: ch.y, f: () => chestSprite(ch) }); });
   (mobs || []).forEach(m => { if (!locMask || locMask(Math.round(m.x), Math.round(m.y))) objs.push({ y: m.y, f: () => mob(m) }); });
   if (!isInterior(px, py)) STRUCTS.forEach(s => { if (s.t !== 'farm') objs.push({ y: s.y + s.h - 1, f: () => struct(s) }); });
@@ -527,6 +618,34 @@ export function drawScene(ctx, c, o) {
     const half = (light || 2.5) * T, cxm = c.width / 2, cym = c.height / 2 + 4; const dark = ctx.createRadialGradient(cxm, cym, half * .45, cxm, cym, half * 1.35);
     dark.addColorStop(0, 'rgba(1,1,4,0)'); dark.addColorStop(.55, 'rgba(1,1,4,.6)'); dark.addColorStop(1, 'rgba(1,1,4,.99)');
     ctx.fillStyle = dark; ctx.fillRect(0, 0, c.width, c.height);
+  }
+  {
+    const w = weather ? weather.current : null;
+    if (w && w.intensity > 0.02) {
+      const a2 = w.intensity;
+      ctx.fillStyle = 'rgba(20,30,55,' + (0.12 * a2).toFixed(3) + ')';
+      ctx.fillRect(0, 0, c.width, c.height);
+      if (w.kind === 'rain') {
+        ctx.strokeStyle = 'rgba(180,210,255,' + (0.28 * a2).toFixed(3) + ')';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 70; i++) {
+          const x = ((i * 137 + time * 0.35) % (c.width + 40)) - 20;
+          const y = (i * 89 + time * 0.9) % c.height;
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 3, y + 14); ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,' + (0.75 * a2).toFixed(3) + ')';
+        for (let i = 0; i < 70; i++) {
+          const x = (i * 151 + Math.sin(time * 0.001 + i) * 20 + time * 0.05) % c.width;
+          const y = (i * 71 + time * 0.12) % c.height;
+          ctx.fillRect(x, y, 2, 2);
+        }
+      }
+    }
+  }
+  if (typeof day === 'number') {
+    const nt = .5 - .5 * Math.cos(day * Math.PI * 2);
+    if (nt > .01) { ctx.fillStyle = 'rgba(10,14,44,' + (nt * .62).toFixed(3) + ')'; ctx.fillRect(0, 0, c.width, c.height); }
   }
   if (hurtAt && time - hurtAt < 420) {
     ctx.save(); ctx.globalAlpha = .35 * (1 - (time - hurtAt) / 420); ctx.fillStyle = '#a11212'; ctx.fillRect(0, 0, c.width, c.height); ctx.restore();

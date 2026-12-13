@@ -8,10 +8,10 @@ export const seeded = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; l
 
 export const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
 // Góry: nieregularny masyw z poszarpanym brzegiem, zawsze obejmuje wejście do kopalni.
+// Góry usunięte — wokół kopalni jest zwykły teren, zostaje tylko wejście.
 const inMount = (x, y) => {
-  if (x >= 41 && x <= 52 && y >= 13 && y <= 23) return true;
-  const d = Math.hypot((x - 68) / 29, (y - 28) / 26) + (hash(Math.floor(x / 3), Math.floor(y / 3)) - .5) * .55 + (hash(x, y) - .5) * .12;
-  return d < 1 && x >= 38 && x <= 98 && y >= 3 && y <= 54;
+  const blob = (cx, cy, r) => Math.hypot((x - cx) / r, (y - cy) / (r * .82)) + (hash(Math.floor(x / 3), Math.floor(y / 3)) - .5) * .3 < 1;
+  return blob(62, 22, 17) || blob(196, 74, 22) || blob(150, 196, 18);
 };
 
 /* ---------- Biomy ---------- */
@@ -30,6 +30,8 @@ export function biome(x, y) {
   // Krainy fabularne mają stałe regiony, żeby wioski zawsze pasowały do otoczenia.
   if (x > 188 && y > 162 && y < 218) return 'cherry';
   if (x < 92 && y > 148) return 'snowy';
+  if (x > 118 && x < 176 && y > 150 && y < 214) return 'jungle';
+  if (x > 20 && x < 74 && y > 38 && y < 74) return 'badlands';
   if (x > 118 && x < 192 && y < 82 && Math.hypot((x - 160) / 24, (y - 38) / 30) + (hash(Math.floor(x / 4), Math.floor(y / 4)) - .5) * .5 + (hash(x, y) - .5) * .1 < 1) return 'desert';
   if (x < 104 && y > 84 && y < 142 && m > .05) return 'swamp';
   if (t > 1.05 && m < -.25) return 'savanna';
@@ -37,10 +39,12 @@ export function biome(x, y) {
   if (m > .15 && t < -.65) return 'snowy';
   if (m < -.35 && t > .45) return 'desert';
   if (t < -.1 && m > -.15) return 'forest';
+  if (t > -.05 && t < .8 && m > -.02 && m < .48) return 'meadow';
   return 'plains';
 }
 export const BIOME_NAMES = {
   plains: ['Zielone Równiny', 'Łagodne łąki i kwiaty'],
+  meadow: ['Kwietna Łąka', 'Morze kwiatów i głazów'],
   forest: ['Stary Bór', 'Gęste drzewa i cienie'],
   dark_forest: ['Mroczny Bór', 'Tu łatwo się zgubić'],
   desert: ['Pustynne Wydmy', 'Gorący piasek i skały'],
@@ -50,6 +54,8 @@ export const BIOME_NAMES = {
   cherry: ['Wiśniowy Gaj', 'Różowe płatki na wietrze'],
   beach: ['Rzeczny Brzeg', 'Piasek nad wodą'],
   mountains: ['Kamienne Góry', 'Jaskinie pełne rud'],
+  jungle: ['Dżungla', 'Gęste pnącza i paprocie'],
+  badlands: ['Czerwone Skarpy', 'Wysuszona glina i pył'],
 };
 
 /* ---------- Wioski i miejsca ---------- */
@@ -146,14 +152,17 @@ const vnoise = (x, y) => {
   const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 };
-export const mountainTier = (x, y) => {
+export const mountainLevel = (x, y) => {
   if (!inMount(x, y)) return 0;
-  // Płaski plac przed wejściem do kopalni (żeby budynek stał równo).
-  if (x >= 42 && x <= 53 && y >= 12 && y <= 24) return 1;
-  const d = Math.min(1, Math.hypot((x - 68) / 29, (y - 28) / 26));
-  const h = (1 - d) * .58 + vnoise(x * .10, y * .10) * .34 + (26 - y) / 120 + (vnoise(x * .28 + 7, y * .28 + 3) - .5) * .18;
-  return h > .62 ? 3 : h > .40 ? 2 : 1;
+  if (x >= 42 && x <= 52 && y >= 15 && y <= 23) return 1; // równy plac u stóp klifu
+  const d = Math.min(1, Math.hypot((x - 64) / 24, (y - 21) / 17));
+  const h = (1 - d) * .55 + vnoise(x * .07, y * .07) * .45;
+  return h < .42 ? 1 : h < .52 ? 2 : h < .62 ? 3 : 4;
 };
+// Powierzchnia skalna: szczyty i strome półki. Reszta to trawiaste tarasy.
+export const mountainRocky = (x, y) => mountainLevel(x, y) === 4;
+// Trzy odcienie kamienia dla tekstur i głazów.
+export const mountainTier = (x, y) => { const l = mountainLevel(x, y); return l === 0 ? 0 : l <= 2 ? 1 : l <= 4 ? 2 : 3; };
 export const shiftWithStructs = list => list.map(o => {
   if (o.x === undefined || o.x >= 10000) return o;
   const { dx, dy } = structShift(o.x, o.y);
@@ -176,6 +185,7 @@ export const PLACES = shiftWithStructs([
 // Współrzędne kopalni są przesunięte o MINE_OFFSET, dzięki czemu cały świat
 // (frontend i backend) może dalej używać jednego układu x,y.
 export const MINE_OFFSET = 10000;
+export const CRYPT_GATE = { x: MINE_OFFSET + 28, y: MINE_OFFSET + 13 };
 export const MINE_W = 56;
 export const MINE_H = 42;
 export const MINE_SPAWN = { x: MINE_OFFSET + 28, y: MINE_OFFSET + 39 };
@@ -276,6 +286,8 @@ export function tileAt(x, y) {
   if (b === 'savanna') return 'savanna';
   if (b === 'swamp') return 'swamp';
   if (b === 'cherry') return 'cherry';
+  if (b === 'jungle') return 'grass';
+  if (b === 'badlands') return 'sand';
   return hash(x, y) > .958 ? 'flower' : 'grass';
 }
 // Surowiec do wykopania na polu (null = puste). Głębiej w kopalni lepsze rudy.
@@ -284,15 +296,19 @@ export function resourceAt(x, y) {
   const t = tileAt(x, y);
   if (t === 'cave') {
     if (Math.abs(y - 19) <= 1 && x <= 52) return null; // wąska droga do wejścia kopalni
-    
-    const r = hash(x + 9, y + 7), boulder = hash(Math.floor(x / 2) + 31, Math.floor(y / 2) + 17);
-    if (boulder > .9) return 'coal_ore';
-    if (boulder > .36) return 'stone';
-    return null; // skalna polana — da się przejść
+    const boulder = hash(Math.floor(x / 2) + 31, Math.floor(y / 2) + 17);
+    if (mountainRocky(x, y)) { if (boulder > .99) return 'gold_ore'; if (boulder > .98) return 'iron_ore'; if (boulder > .94) return 'coal_ore'; return 'stone'; }
+    if (hash(x * 2 + 7, y * 3 + 1) > .972) return 'tree';
+    return null;
   }
   const b = biome(x, y), r = hash(x + 311, y - 97);
   if (Math.hypot(x - 108, y - 64) < 9 && (t === 'grass' || t === 'flower')) return hash(x + 5, y + 3) > .72 ? 'flower' : null; // polana Joniczki: kwiaty do zbierania
-  if (t === 'grass' || t === 'flower') return r > (b === 'forest' || b === 'dark_forest' ? .74 : .93) ? 'tree' : null;
+  if (Math.hypot(x - 47, y - 20) < 5) return null; // polana wokół wejścia do kopalni
+  if (t === 'grass' || t === 'flower') {
+    if (r > .994) return 'stone';
+    if (b === 'meadow') return hash(x + 7, y + 5) > .84 ? 'flower' : (r > .97 ? 'tree' : null);
+    return r > (b === 'forest' || b === 'dark_forest' ? .74 : .93) ? 'tree' : null;
+  }
   if (t === 'snow') return r > .86 ? 'tree' : null;
   if (t === 'cherry') return r > .82 ? 'tree' : null;
   if (t === 'savanna') return r > .93 ? 'tree' : null;
@@ -360,7 +376,7 @@ export const ITEMS = {
   stick: ['Patyk', 'common'], coal: ['Węgiel', 'common'], iron_ore: ['Ruda żelaza', 'uncommon'], gold_ore: ['Ruda złota', 'rare'],
   emerald_ore: ['Ruda szmaragdu', 'rare'],
   iron_ingot: ['Sztabka żelaza', 'uncommon'], gold_ingot: ['Sztabka złota', 'rare'], diamond: ['Diament', 'epic'],
-  torch: ['Pochodnia', 'common'], apple: ['Jabłko', 'common'], bread: ['Chleb', 'common'], chest: ['Skrzynia', 'uncommon'],
+  torch: ['Pochodnia', 'common'], crafting_table: ['Stół rzemieślniczy', 'uncommon'], bed: ['Łóżko', 'uncommon'], apple: ['Jabłko', 'common'], bread: ['Chleb', 'common'], chest: ['Skrzynia', 'uncommon'],
   wooden_pickaxe: ['Drewniany kilof', 'common'], stone_pickaxe: ['Kamienny kilof', 'uncommon'], iron_pickaxe: ['Żelazny kilof', 'rare'],
   diamond_pickaxe: ['Diamentowy kilof', 'epic'], wooden_sword: ['Drewniany miecz', 'common'], stone_sword: ['Kamienny miecz', 'uncommon'],
   iron_sword: ['Żelazny miecz', 'rare'], diamond_sword: ['Diamentowy miecz', 'epic'],
@@ -370,7 +386,51 @@ export const ITEMS = {
   map: ['Mapa świata', 'rare'], ender_pearl: ['Perła endermana', 'rare'], magma_cream: ['Krem magmy', 'uncommon'],
   glowstone_dust: ['Pył światła', 'uncommon'], relic: ['Relikt przodków', 'epic'], recipe_book: ['Księga receptur', 'rare'],
   flower: ['Kwiat', 'common'], alchemy_table: ['Stół alchemiczny', 'rare'], potion_heal: ['Mikstura leczenia', 'uncommon'], potion_speed: ['Mikstura szybkości', 'uncommon'],
+  furnace: ['Piec', 'uncommon'], leather_helmet: ['Skórzany hełm', 'common'], leather_chestplate: ['Skórzany napierśnik', 'common'],
+  leather_leggings: ['Skórzane spodnie', 'common'], leather_boots: ['Skórzane buty', 'common'],
+  iron_helmet: ['Żelazny hełm', 'uncommon'], iron_chestplate: ['Żelazny napierśnik', 'uncommon'],
+  iron_leggings: ['Żelazne spodnie', 'uncommon'], iron_boots: ['Żelazne buty', 'uncommon'],
+  wheat_seeds: ['Nasiona pszenicy', 'common'], crypt_key: ['Klucz do krypty', 'rare'], fishing_rod: ['W\u0119dka', 'common'], cod: ['Surowy dorsz', 'common'], salmon: ['\u0141oso\u015B', 'uncommon'], tropical_fish: ['Ryba tropikalna', 'rare'],
+  sand: ['Piasek', 'common'], gravel: ['Żwir', 'common'], cobblestone: ['Bruk', 'common'], wheat: ['Pszenica', 'common'],
 };
+// Twardość kopania w sekundach (baza jak w Minecrafcie, skala RPG).
+export const HARDNESS = { grass: 0.55, flower: 0.2, path: 0.6, sand: 0.4, farm: 0.5, snow: 0.5, cave: 1.1, bank: 0.55 };
+export const RESOURCE_HARDNESS = { flower: 0.2, tree: 1.4, stone: 1.1, coal_ore: 1.3, iron_ore: 1.6, gold_ore: 1.9, emerald_ore: 2.1, diamond_ore: 2.4 };
+export const BLOCK_HARDNESS = { furnace: 1.4, 'block-dirt': 0.5, 'block-stone': 1.1, 'block-wood': 1.0, torch: 0.15, crafting_table: 1.0, bed: 0.35 };
+export const SELL_PRICE = {
+  'block-dirt': 1, 'block-stone': 1, 'block-wood': 2, cobblestone: 1, sand: 1, gravel: 1, wheat: 2, wheat_seeds: 1,
+  bread: 6, apple: 2, coal: 3, stick: 1, iron_ore: 6, gold_ore: 12, diamond: 40, emerald: 35,
+  iron_ingot: 10, gold_ingot: 20, bone: 2, string: 2, leather: 4, rotten_flesh: 1, gunpowder: 5,
+  slime_ball: 2, arrow: 1, ender_pearl: 20, magma_cream: 8, glowstone_dust: 8, flower: 2, torch: 2,
+  potion_heal: 25, potion_speed: 30, leather_helmet: 12, leather_chestplate: 18, leather_leggings: 15, leather_boots: 10,
+  iron_helmet: 30, iron_chestplate: 45, iron_leggings: 38, iron_boots: 26,
+};
+export const RARITY_PRICE = { common: 1, uncommon: 3, rare: 8, epic: 25 };
+export const CROP_GROW_MS = 30000;
+export const ARMOR = {
+  leather_helmet: { slot: 'helmet', points: 1 }, leather_chestplate: { slot: 'chest', points: 3 }, leather_leggings: { slot: 'legs', points: 2 }, leather_boots: { slot: 'boots', points: 1 },
+  iron_helmet: { slot: 'helmet', points: 2 }, iron_chestplate: { slot: 'chest', points: 6 }, iron_leggings: { slot: 'legs', points: 5 }, iron_boots: { slot: 'boots', points: 2 },
+};
+export const ARMOR_SLOTS = ['helmet', 'chest', 'legs', 'boots'];
+export const SKILL_MAX = 10;
+export const SKILL_TREES = {
+  miner: { name: 'G\u00F3rnik', desc: '+4% szybko\u015Bci kopania za poziom' },
+  warrior: { name: 'Wojownik', desc: '+2 obra\u017Ce\u0144 i +2 HP za poziom' },
+  farmer: { name: 'Rolnik', desc: '+5% wzrostu upraw i +2% cen sprzeda\u017Cy' },
+};
+export const skillEffects = s => {
+  const miner = Math.min(SKILL_MAX, Math.max(0, Number(s?.miner) || 0));
+  const warrior = Math.min(SKILL_MAX, Math.max(0, Number(s?.warrior) || 0));
+  const farmer = Math.min(SKILL_MAX, Math.max(0, Number(s?.farmer) || 0));
+  return { miner, warrior, farmer, mine: 1 + .04 * miner, dmg: 2 * warrior, hp: 2 * warrior, grow: 1 + .05 * farmer, sell: 1 + .02 * farmer };
+};
+export const levelStats = level => { const l = Math.max(1, Math.floor(Number(level)||1)); return { maxHp: 100 + 5*(l-1), dmg: 0.5*(l-1), mine: 1 + 0.03*(l-1) }; };
+export const DURABILITY = { wooden_pickaxe: 59, stone_pickaxe: 131, iron_pickaxe: 250, diamond_pickaxe: 1561, wooden_sword: 59, stone_sword: 131, iron_sword: 250, diamond_sword: 1561 };
+export const SMELT = { iron_ore: 'iron_ingot', gold_ore: 'gold_ingot', cobblestone: 'block-stone' };
+export const FUEL_POWER = { coal: 4, charcoal: 4 };
+export const TOOL_POWER = { wooden_pickaxe: 1.6, stone_pickaxe: 2.2, iron_pickaxe: 3, diamond_pickaxe: 4 };
+// Co wypada z danego kafla terenu.
+export const TILE_DROPS = { grass: ['block-dirt', 1], flower: ['block-dirt', 1], path: ['block-dirt', 1], sand: ['sand', 1], farm: ['wheat', 1], snow: ['block-dirt', 1] };
 export const DROPS = { flower: ['flower', 1], tree: ['block-wood', 2], stone: ['block-stone', 1], coal_ore: ['coal', 1], iron_ore: ['iron_ore', 1], gold_ore: ['gold_ore', 1], emerald_ore: ['emerald', 1], diamond_ore: ['diamond', 1] };
 export const TIERS = ['wooden_pickaxe', 'stone_pickaxe', 'iron_pickaxe', 'diamond_pickaxe'];
 export const TOOL_NEED = { stone: 'wooden_pickaxe', coal_ore: 'wooden_pickaxe', iron_ore: 'stone_pickaxe', gold_ore: 'iron_pickaxe', emerald_ore: 'iron_pickaxe', diamond_ore: 'iron_pickaxe' };
@@ -381,22 +441,71 @@ export const WEAPON_DAMAGE = {
 // Receptury trzeba odkryć: eksperymentuj w siatce craftingu albo zdobądź wskazówkę od mieszkańców.
 export const RECIPES = [
   { key: 'stick', in: { 'block-wood': 1 }, out: ['stick', 4] },
-  { key: 'wooden_pickaxe', in: { 'block-wood': 3, stick: 2 }, out: ['wooden_pickaxe', 1] },
-  { key: 'stone_pickaxe', in: { 'block-stone': 3, stick: 2 }, out: ['stone_pickaxe', 1] },
+  { key: 'wooden_pickaxe', in: { 'block-wood': 3, stick: 2 }, out: ['wooden_pickaxe', 1], table: true },
+  { key: 'stone_pickaxe', in: { 'block-stone': 3, stick: 2 }, out: ['stone_pickaxe', 1], table: true },
   { key: 'torch', in: { coal: 1, stick: 1 }, out: ['torch', 4] },
   { key: 'iron_ingot', in: { iron_ore: 1, coal: 1 }, out: ['iron_ingot', 1] },
   { key: 'gold_ingot', in: { gold_ore: 1, coal: 1 }, out: ['gold_ingot', 1] },
-  { key: 'iron_pickaxe', in: { iron_ingot: 3, stick: 2 }, out: ['iron_pickaxe', 1] },
-  { key: 'wooden_sword', in: { 'block-wood': 2, stick: 1 }, out: ['wooden_sword', 1] },
-  { key: 'stone_sword', in: { 'block-stone': 2, stick: 1 }, out: ['stone_sword', 1] },
-  { key: 'iron_sword', in: { iron_ingot: 2, stick: 1 }, out: ['iron_sword', 1] },
-  { key: 'diamond_sword', in: { diamond: 2, stick: 1 }, out: ['diamond_sword', 1] },
-  { key: 'diamond_pickaxe', in: { diamond: 3, stick: 2 }, out: ['diamond_pickaxe', 1] },
+  { key: 'iron_pickaxe', in: { iron_ingot: 3, stick: 2 }, out: ['iron_pickaxe', 1], table: true },
+  { key: 'wooden_sword', in: { 'block-wood': 2, stick: 1 }, out: ['wooden_sword', 1], table: true },
+  { key: 'stone_sword', in: { 'block-stone': 2, stick: 1 }, out: ['stone_sword', 1], table: true },
+  { key: 'iron_sword', in: { iron_ingot: 2, stick: 1 }, out: ['iron_sword', 1], table: true },
+  { key: 'diamond_sword', in: { diamond: 2, stick: 1 }, out: ['diamond_sword', 1], table: true },
+  { key: 'diamond_pickaxe', in: { diamond: 3, stick: 2 }, out: ['diamond_pickaxe', 1], table: true },
   { key: 'golden_apple', in: { gold_ingot: 1, apple: 1 }, out: ['golden_apple', 1] },
+  { key: 'crafting_table', in: { 'block-wood': 4 }, out: ['crafting_table', 1], shape: ['##', '##'], map: { '#': 'block-wood' }, table: false },
+  { key: 'leather_helmet', in: { 'leather': 5 }, out: ['leather_helmet', 1], shape: ['###','# #'], map: { '#': 'leather' }, table: true },
+  { key: 'leather_chestplate', in: { 'leather': 8 }, out: ['leather_chestplate', 1], shape: ['# #','###','###'], map: { '#': 'leather' }, table: true },
+  { key: 'leather_leggings', in: { 'leather': 7 }, out: ['leather_leggings', 1], shape: ['###','# #','# #'], map: { '#': 'leather' }, table: true },
+  { key: 'leather_boots', in: { 'leather': 4 }, out: ['leather_boots', 1], shape: ['# #','# #'], map: { '#': 'leather' }, table: true },
+  { key: 'iron_helmet', in: { 'iron_ingot': 5 }, out: ['iron_helmet', 1], shape: ['###','# #'], map: { '#': 'iron_ingot' }, table: true },
+  { key: 'iron_chestplate', in: { 'iron_ingot': 8 }, out: ['iron_chestplate', 1], shape: ['# #','###','###'], map: { '#': 'iron_ingot' }, table: true },
+  { key: 'iron_leggings', in: { 'iron_ingot': 7 }, out: ['iron_leggings', 1], shape: ['###','# #','# #'], map: { '#': 'iron_ingot' }, table: true },
+  { key: 'iron_boots', in: { 'iron_ingot': 4 }, out: ['iron_boots', 1], shape: ['# #','# #'], map: { '#': 'iron_ingot' }, table: true },
+  { key: 'fishing_rod', in: { stick: 3, string: 2 }, out: ['fishing_rod', 1], tables: 3, table: true },
+  { key: 'bread', in: { wheat: 3 }, out: ['bread', 1] },
+  { key: 'furnace', in: { 'block-stone': 8 }, out: ['furnace', 1], shape: ['###', '# #', '###'], map: { '#': 'block-stone' }, table: true },
+  { key: 'bed', in: { string: 3, 'block-wood': 3 }, out: ['bed', 1], shape: ['sss', '###'], map: { s: 'string', '#': 'block-wood' }, table: true },
+  { key: 'wooden_pickaxe', in: { 'block-wood': 3, stick: 2 }, out: ['wooden_pickaxe', 1], shape: ['###', '.s.', '.s.'], map: { '#': 'block-wood', s: 'stick' }, table: true },
+  { key: 'stone_pickaxe', in: { 'block-stone': 3, stick: 2 }, out: ['stone_pickaxe', 1], shape: ['ccc', '.s.', '.s.'], map: { c: 'block-stone', s: 'stick' }, table: true },
+  { key: 'iron_pickaxe', in: { iron_ingot: 3, stick: 2 }, out: ['iron_pickaxe', 1], shape: ['iii', '.s.', '.s.'], map: { i: 'iron_ingot', s: 'stick' }, table: true },
+  { key: 'diamond_pickaxe', in: { diamond: 3, stick: 2 }, out: ['diamond_pickaxe', 1], shape: ['ddd', '.s.', '.s.'], map: { d: 'diamond', s: 'stick' }, table: true },
+  { key: 'wooden_sword', in: { 'block-wood': 2, stick: 1 }, out: ['wooden_sword', 1], shape: ['#', '#', 's'], map: { '#': 'block-wood', s: 'stick' }, table: true },
+  { key: 'stone_sword', in: { 'block-stone': 2, stick: 1 }, out: ['stone_sword', 1], shape: ['c', 'c', 's'], map: { c: 'block-stone', s: 'stick' }, table: true },
+  { key: 'iron_sword', in: { iron_ingot: 2, stick: 1 }, out: ['iron_sword', 1], shape: ['i', 'i', 's'], map: { i: 'iron_ingot', s: 'stick' }, table: true },
+  { key: 'diamond_sword', in: { diamond: 2, stick: 1 }, out: ['diamond_sword', 1], shape: ['d', 'd', 's'], map: { d: 'diamond', s: 'stick' }, table: true },
+  { key: 'torch', in: { coal: 1, stick: 1 }, out: ['torch', 4], shape: ['c', 's'], map: { c: 'coal', s: 'stick' }, table: false },
   { key: 'alchemy_table', in: { 'block-stone': 4, 'block-wood': 2, flower: 2 }, out: ['alchemy_table', 1] },
   { key: 'potion_heal', in: { flower: 3, apple: 1 }, out: ['potion_heal', 1] },
   { key: 'potion_speed', in: { flower: 2, slime_ball: 1 }, out: ['potion_speed', 1] },
 ];
+// Dopasowanie kształtu w siatce 3x3 (jak w Minecrafcie); przepisy bez kształtu dopasowujemy po samych składnikach.
+export const matchShape = (grid, hasTable = true) => {
+  const counts = {};
+  for (const v of grid) { const k = v && typeof v === 'object' ? v.k : v; const q = v && typeof v === 'object' ? (v.n || 0) : 1; if (k) counts[k] = (counts[k] || 0) + q; }
+  for (const rec of RECIPES) {
+    if (rec.table && !hasTable) continue;
+    if (!rec.shape) {
+      const a = Object.keys(rec.in), b = Object.keys(counts);
+      if (a.length === b.length && a.every(k => counts[k] === rec.in[k])) return rec;
+      continue;
+    }
+    const shape = rec.shape.map(r => r.replace(/ /g, '.'));
+    for (let r0 = 0; r0 <= 3 - shape.length; r0++) for (let c0 = 0; c0 <= 3 - shape[0].length; c0++) {
+      let ok = true;
+      for (let r = 0; r < 3 && ok; r++) for (let c = 0; c < 3; c++) {
+        const sr = r - r0, sc = c - c0;
+        const ch = (sr >= 0 && sr < shape.length && sc >= 0 && sc < shape[sr].length) ? shape[sr][sc] : '.';
+        const need = ch === '.' ? null : (rec.map[ch] || null);
+        const cell = grid[r * 3 + c];
+        const have = cell && typeof cell === 'object' ? cell.k : (cell || null);
+        if (need !== have) { ok = false; break; }
+      }
+      if (ok) return rec;
+    }
+  }
+  return null;
+};
 export const matchRecipe = ing => RECIPES.find(r => { const a = Object.keys(r.in), b = Object.keys(ing); return a.length === b.length && a.every(k => ing[k] === r.in[k]); });
 export const QUESTS = [
   { key: 'm1', npc: 'mayor', title: 'Drewno na start', text: 'Zetnij drzewa i przynieś mi 4 deski. W nagrodę dostaniesz mapę okolicy.', need: { 'block-wood': 4 }, reward: { xp: 20, mcoins: 15, recipes: ['stick', 'wooden_pickaxe'], items: { map: 1 } } },
@@ -424,6 +533,14 @@ export const QUESTS = [
   { key: 'j2', npc: 'joniczka', after: 'j1', title: 'Pierwsze zioła', text: 'Przynieś 12 kwiatów i 2 jabłka, a pokażę Ci miksturę leczenia.', need: { flower: 12, apple: 2 }, reward: { xp: 50, mcoins: 35, recipes: ['potion_heal'] } },
   { key: 'j3', npc: 'joniczka', after: 'j2', title: 'Szybkie nogi', text: 'Potrzebuję 6 kwiatów i 2 kul szlamu na miksturę szybkości.', need: { flower: 6, slime_ball: 2 }, reward: { xp: 70, mcoins: 50, recipes: ['potion_speed'] } },
   { key: 'w1', npc: 'mage', after: 'g3', title: 'Wieża i gwiazdy', text: 'Mag potrzebuje 3 diamentów do soczewki.', need: { diamond: 3 }, reward: { xp: 300, mcoins: 250, recipes: [] } },
+
+  { key: 'f2', npc: 'farmer', after: 'f1', title: 'Zbiory pszenicy', text: 'Posadź nasiona na polu i przynieś 10 pszenicy.', need: {"wheat":10}, reward: {"xp":60,"mcoins":50,"recipes":["bread"]} },
+  { key: 'f3', npc: 'farmer', after: 'f2', title: 'Chleb dla wioski', text: 'Upiecz 3 chleby z pszenicy.', need: {"bread":3}, reward: {"xp":100,"mcoins":80,"recipes":[]} },
+  { key: 's4', npc: 'smith', after: 's2', title: 'Skóra na pancerz', text: 'Przynieś 6 skór—uszyję Ci skórzany napierśnik.', need: {"leather":6}, reward: {"xp":90,"mcoins":70,"recipes":["leather_chestplate"]} },
+
+  { key: 'a1', npc: 'joniczka', after: 'f2', title: 'Ryby dla Joniczki', text: 'Przynieś 3 dorsze—zrobię z nich eliksir.', need: {"cod":3}, reward: {"xp":70,"mcoins":60,"recipes":["potion_heal"]} },
+  { key: 'a2', npc: 'joniczka', after: 'a1', title: 'Mikstury na zapas', text: 'Uwarz 2 mikstury leczenia i przynieś mi je.', need: {"potion_heal":2}, reward: {"xp":90,"mcoins":80,"recipes":[]} },
+  { key: 'c4', npc: 'guard', after: 'c2', title: 'Nowy pancerz straży', text: 'Przynieś 2 skóry i 2 kości na naprawę zbroi.', need: {"leather":2,"bone":2}, reward: {"xp":90,"mcoins":70,"recipes":[]} },
 ];
 
 /* ---------- Budynki, do których można wejść ---------- */
@@ -715,6 +832,7 @@ export const LOOT_TABLES = {
     { key: 'ender_pearl', min: 1, max: 1, chance: 1 }, { key: 'emerald', min: 1, max: 1, chance: .12 },
   ],
   witch: [
+    { key: 'crypt_key', min: 1, max: 1, chance: .35 },
     { key: 'glowstone_dust', min: 1, max: 2, chance: 1 }, { key: 'gunpowder', min: 1, max: 2, chance: .4 },
     { key: 'golden_apple', min: 1, max: 1, chance: .06 },
   ],

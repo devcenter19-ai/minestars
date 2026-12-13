@@ -1,16 +1,19 @@
 import 'dotenv/config';
 import express from 'express';
+import { WebSocketServer } from 'ws';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { pool } from './db.js';
-import { withUser, loadUser } from './store.js';
+import { withUser, loadUser, saveUser } from './store.js';
+import { loadWorld } from './worldstore.js';
+import { normSlots, slotTotal, slotAdd, slotTake, slotsToInventory, SLOT_COUNT, emptySlots } from './inventory.js';
 import crypto from 'node:crypto';
 import { sendMail, verifyMail, capeMail, assetUrl } from './mailer.js';
 import { decCode } from './vault.js';
-import { ITEMS, DROPS, TIERS, TOOL_NEED, QUESTS, matchRecipe, resourceAt, tileAt, isMine, CHESTS, MOB_TYPES, MOB_SPAWNS, WEAPON_DAMAGE, LOOT_TABLES, CHEST_SLOTS, MAX_STACK } from '../../src/shared/game.js';
+import { ITEMS, RECIPES, DROPS, TILE_DROPS, HARDNESS, RESOURCE_HARDNESS, BLOCK_HARDNESS, TOOL_POWER, matchShape, levelStats, ARMOR, ARMOR_SLOTS, CROP_GROW_MS, SELL_PRICE, RARITY_PRICE, SKILL_MAX, skillEffects, SKILL_TREES, DURABILITY, SMELT, FUEL_POWER, TIERS, TOOL_NEED, QUESTS, matchRecipe, resourceAt, tileAt, isMine, CHESTS, MOB_TYPES, MOB_SPAWNS, WEAPON_DAMAGE, LOOT_TABLES, NPCS, CHEST_SLOTS, MAX_STACK } from '../../src/shared/game.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -19,8 +22,10 @@ app.use(helmet());
 app.use(cors({ origin: (process.env.WEB_ORIGIN || 'http://localhost:5173').split(',').map(v => v.trim()) }));
 app.use(express.json({ limit: '32kb' }));
 app.use('/api/auth', rateLimit({ windowMs: 15 * 60_000, limit: 20 }));
-app.use('/api', rateLimit({ windowMs: 60_000, limit: 120 }));
+app.use('/api', rateLimit({ windowMs: 60_000, limit: 600 }));
 
+let dailyVisitCache;
+const dailyVisitId=async()=>{ if(dailyVisitCache!==undefined)return dailyVisitCache; const [r]=await pool.execute('SELECT id FROM quests WHERE quest_key=?',['daily-visit']); dailyVisitCache=r[0]?.id||null; return dailyVisitCache; };
 const asyncRoute = fn => (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next);
 const publicUser = u => ({ id:u.id, email:u.email, minecraftUsername:u.minecraft_username, mcoins:u.mcoins, level:u.level, experience:u.experience, health:u.health, hunger:u.hunger, energy:u.energy, x:Number(u.position_x)||0, y:Number(u.position_y)||0 });
 function auth(req,res,next) {
@@ -39,7 +44,7 @@ app.post('/api/auth/register', asyncRoute(async(req,res)=>{
   try {
     const [r]=await pool.execute('INSERT INTO users(email,password_hash) VALUES(?,?)',[email,hash]);
     const user=await getUser(r.insertId);
-    await pool.execute("INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?, 'block-dirt','Ziemia','common',24),(?, 'block-stone','Kamieñ','common',16),(?, 'block-wood','Drewno','uncommon',12)", [user.id, user.id, user.id]);
+    await withUser(user.id,async d=>{ d.slots=normSlots([{k:'block-dirt',n:24},{k:'block-stone',n:16},{k:'block-wood',n:12}]); });
     res.status(201).json({token:jwt.sign({sub:String(user.id)},process.env.JWT_SECRET,{expiresIn:'7d'}),user:publicUser(user)});
   } catch(e) { if(e.code==='ER_DUP_ENTRY') return res.status(409).json({error:'Konto z tym e-mailem ju¿ istnieje.'}); throw e; }
 }));
@@ -129,47 +134,62 @@ const schemaReady=(async()=>{
   if(!un.has('email_verified_for')) await pool.query('ALTER TABLE users ADD COLUMN email_verified_for VARCHAR(190) NULL');
   await pool.query('CREATE TABLE IF NOT EXISTS cape_codes (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, cape_key VARCHAR(32) NOT NULL, code_enc TEXT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_cape_key (cape_key)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
   await pool.query('CREATE TABLE IF NOT EXISTS email_verifications (user_id BIGINT NOT NULL PRIMARY KEY, code_hash CHAR(64) NOT NULL, email VARCHAR(190) NOT NULL, expires_at DATETIME NOT NULL, attempts INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  await pool.query('CREATE TABLE IF NOT EXISTS market_listings (id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, seller_id BIGINT NOT NULL, seller_name VARCHAR(24) NOT NULL, item_key VARCHAR(64) NOT NULL, qty INT NOT NULL, price INT NOT NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_market_seller (seller_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
 })();
 const itemMeta = key => ITEMS[key] || [key,'common'];
 // Dodaje przedmioty, dzieląc je na stosy po MAX_STACK sztuk.
-const grant = async (c,uid,key,qty) => {
-  let left = Math.max(0, Math.floor(Number(qty) || 0));
-  if (!left) return;
-  const [name,rarity] = itemMeta(key);
-  const [stacks] = await c.execute('SELECT id,quantity FROM inventory WHERE user_id=? AND item_key=? AND quantity<? ORDER BY id FOR UPDATE',[uid,key,MAX_STACK]);
-  for (const s of stacks) {
-    if (left <= 0) break;
-    const add = Math.min(MAX_STACK - Number(s.quantity), left);
-    if (add <= 0) continue;
-    await c.execute('UPDATE inventory SET quantity=quantity+? WHERE id=?',[add,s.id]);
-    left -= add;
-  }
-  while (left > 0) {
-    const n = Math.min(MAX_STACK,left);
-    await c.execute('INSERT INTO inventory(user_id,item_key,item_name,rarity,quantity) VALUES(?,?,?,?,?)',[uid,key,name,rarity,n]);
-    left -= n;
-  }
+// Ekwipunek trzymamy w backend/users/<id>.json (pole slots). MySQL tylko konto/XP.
+const fillSlots = d => (d.slots = normSlots(d.slots));
+const ensureSlots = async uid => {
+  const d = loadUser(uid);
+  if (!Array.isArray(d.slots)) {
+    const s = emptySlots();
+    const [rows] = await pool.execute('SELECT item_key AS itemKey,CAST(SUM(quantity) AS UNSIGNED) AS q FROM inventory WHERE user_id=? AND quantity>0 GROUP BY item_key ORDER BY MIN(id)',[uid]);
+    let i = 0;
+    for (const r of rows) { let left = Number(r.q); while (left > 0 && i < SLOT_COUNT) { const take = Math.min(MAX_STACK, left); s[i++] = { k: r.itemKey, n: take }; left -= take; } }
+    d.slots = s;
+    saveUser(uid);
+  } else fillSlots(d);
+  return d;
 };
-const countItem = async (c,uid,key) => {
-  const [r] = await c.execute('SELECT COALESCE(SUM(quantity),0) AS q FROM inventory WHERE user_id=? AND item_key=?',[uid,key]);
-  return Number(r[0]?.q || 0);
-};
-const consume = async (c,uid,key,qty) => {
-  let left = Math.max(0, Math.floor(Number(qty) || 0));
-  if (!left) return true;
-  const [rows] = await c.execute('SELECT id,quantity FROM inventory WHERE user_id=? AND item_key=? AND quantity>0 ORDER BY id FOR UPDATE',[uid,key]);
-  const total = rows.reduce((a,r) => a + Number(r.quantity),0);
-  if (total < left) return false;
-  for (const r of rows) {
-    if (left <= 0) break;
-    const take = Math.min(Number(r.quantity),left), rest = Number(r.quantity) - take;
-    if (rest > 0) await c.execute('UPDATE inventory SET quantity=? WHERE id=?',[rest,r.id]);
-    else await c.execute('DELETE FROM inventory WHERE id=?',[r.id]);
-    left -= take;
+const equippedMap = data => {
+  const out = { helmet: null, chest: null, legs: null, boots: null };
+  const eq = data.equipped || {};
+  for (const sl of ARMOR_SLOTS) {
+    const k = eq[sl];
+    if (k && ARMOR[k] && ARMOR[k].slot === sl && slotTotal(data.slots, k) > 0) out[sl] = k;
   }
-  return true;
+  return out;
 };
-const addXp=(c,uid,xp)=>c.execute('UPDATE users SET experience=experience+?, level=1+FLOOR(experience/100) WHERE id=?',[xp,uid]);
+const skillsOf = d => ({ miner: 0, warrior: 0, farmer: 0, ...(d.skills || {}) });
+const skillPoints = d => { const sk = skillsOf(d); return Math.max(0, (d.level || 1) - 1) - (sk.miner + sk.warrior + sk.farmer); };
+const ensureGrid = data => {
+  data.grid = Array.isArray(data.grid) ? normSlots(data.grid).slice(0, 9) : Array.from({length:9},()=>null);
+  data.held = data.held ? normSlots([data.held])[0] : null;
+};
+const allItems = st => [...(st.slots||[]), ...(st.grid||[]), st.held||null].filter(Boolean);
+const itemMap = arr => { const m = new Map(); for (const it of arr) if (it) m.set(it.k,(m.get(it.k)||0)+it.n); return m; };
+const sameItems = (a,b) => { const ma=itemMap(a), mb=itemMap(b); if(ma.size!==mb.size) return false; for(const [k,v] of ma) if(mb.get(k)!==v) return false; return true; };
+const grant = async (_c,uid,key,qty) => { const d = await ensureSlots(uid); slotAdd(fillSlots(d), key, qty); saveUser(uid); };
+const countItem = async (_c,uid,key) => slotTotal((await ensureSlots(uid)).slots, key);
+const consume = async (_c,uid,key,qty) => { const d = await ensureSlots(uid); const ok = slotTake(fillSlots(d), key, qty); if (ok) saveUser(uid); return ok; };
+const dirtyXp=new Set();
+const useTool=(data,need)=>{
+  const keys=TIERS.slice(TIERS.indexOf(need));
+  for(const k of keys){
+    const i=data.slots.findIndex(s=>s&&s.k===k);
+    if(i<0) continue;
+    const s=data.slots[i];
+    s.d=(s.d??DURABILITY[k])-1;
+    if(s.d<=0) data.slots[i]=null;
+    return k;
+  }
+  return null;
+};
+const ensureXp=async(data,uid)=>{ if(data.xp!==undefined)return; const [r]=await pool.execute('SELECT experience FROM users WHERE id=?',[uid]); data.xp=Number(r[0]?.experience||0); data.level=1+Math.floor(data.xp/100); };
+const addXpData=(data,uid,xp)=>{ data.xp=(data.xp||0)+Math.max(0,Math.floor(xp)); data.level=1+Math.floor(data.xp/100); dirtyXp.add(String(uid)); };
+const addXp=async(c,uid,xp)=>{ const d=loadUser(uid); await ensureXp(d,uid); addXpData(d,uid,xp); };
+setInterval(()=>{ for(const uid of [...dirtyXp]){ dirtyXp.delete(uid); const d=loadUser(uid); pool.execute('UPDATE users SET experience=?, level=? WHERE id=?',[d.xp||0,d.level||1,uid]).catch(()=>{}); } }, 30000).unref();
 
 /* ---------- Skrzynie jako prawdziwy magazyn 3x9 ---------- */
 // Stan skrzyń: data.chests[chestId] = tablica CHEST_SLOTS elementów {itemKey,itemName,rarity,quantity} lub null (plik users/<id>.json).
@@ -218,46 +238,199 @@ const seedChest = async (c,uid,data,chest) => {
 };
 const chestNear = (chest,px,py) => chest.x === undefined || (Number.isFinite(px) && Number.isFinite(py) && Math.abs(px-chest.x) + Math.abs(py-chest.y) <= 3);
 const lastMine=new Map(), posCache=new Map();
+app.get('/api/game/inventory',auth,asyncRoute(async(req,res)=>{
+  const d=await ensureSlots(req.user.sub);
+  ensureGrid(d);
+  res.json({slots:d.slots,grid:d.grid,held:d.held,equipped:equippedMap(d),cryptOpen:!!d.cryptOpen});
+}));
+app.put('/api/game/inventory',auth,asyncRoute(async(req,res)=>{
+  const body=req.body&&req.body.slots!==undefined?req.body:{slots:req.body};
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub); ensureGrid(data);
+    const next={slots:normSlots(body.slots),grid:normSlots(body.grid).slice(0,9),held:body.held?normSlots([body.held])[0]:null};
+    if(!sameItems(allItems(data),allItems(next))) return {status:409,body:{error:'Stan ekwipunku się zmienił.',slots:data.slots,grid:data.grid,held:data.held}};
+    data.slots=next.slots;data.grid=next.grid;data.held=next.held;
+    return {status:200,body:{success:true,slots:data.slots,grid:data.grid,held:data.held}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.get('/api/game/inventory/raw',auth,asyncRoute(async(req,res)=>{
+  const d=await ensureSlots(req.user.sub); ensureGrid(d);
+  res.type('application/json').send(JSON.stringify({slots:d.slots,grid:d.grid,held:d.held},null,2));
+}));
+app.post('/api/game/equip',auth,asyncRoute(async(req,res)=>{
+  const slot=String(req.body.slot||''), key=req.body.itemKey?String(req.body.itemKey):null;
+  if(!ARMOR_SLOTS.includes(slot)) return res.status(400).json({error:'Z\u0142y slot.'});
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    if(!data.equipped) data.equipped={};
+    if(key){
+      if(!ARMOR[key]||ARMOR[key].slot!==slot) return {status:400,body:{error:'To nie pasuje do tego slotu.'}};
+      if(slotTotal(data.slots,key)<1) return {status:400,body:{error:'Nie masz tego przedmiotu.'}};
+      data.equipped[slot]=key;
+    } else delete data.equipped[slot];
+    return {status:200,body:{success:true,equipped:equippedMap(data)}};
+  });
+  res.status(out.status).json(out.body);
+}));
 app.get('/api/game/world',auth,asyncRoute(async(req,res)=>{
   const d=loadUser(req.user.sub);
-  res.json({blocks:d.blocks,removed:d.removed});
+  const w=d.mode==='mp'?loadWorld():d;
+  res.json({blocks:w.blocks,removed:w.removed,fills:w.fills||[],crops:w.crops||[],mode:d.mode||null,worldId:d.worldId||null});
+}));
+app.post('/api/game/crop/plant',auth,asyncRoute(async(req,res)=>{
+  const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y));
+  if(!Number.isFinite(x)||!Number.isFinite(y)) return res.status(400).json({error:'Z\u0142e pole.'});
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    if(tileAt(x,y)!=='farm') return {status:400,body:{error:'Sadzi\u0107 mo\u017Cna tylko na polu uprawnym.'}};
+    data.crops=data.crops||[];
+    if(data.crops.some(c=>c.x===x&&c.y===y)) return {status:400,body:{error:'Co\u015B tu ju\u017C ro\u015Bnie.'}};
+    if(slotTotal(data.slots,'wheat_seeds')<1) return {status:400,body:{error:'Brak nasion pszenicy.'}};
+    slotTake(data.slots,'wheat_seeds',1);
+    data.crops.push({x,y,t:Date.now()});
+    return {status:200,body:{success:true,crops:data.crops,invSlots:data.slots}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/crop/harvest',auth,asyncRoute(async(req,res)=>{
+  const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y));
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    data.crops=data.crops||[];
+    const i=data.crops.findIndex(c=>c.x===x&&c.y===y);
+    if(i<0) return {status:400,body:{error:'Nic tu nie ro\u015Bnie.'}};
+    if(Date.now()-data.crops[i].t<CROP_GROW_MS/skillEffects(data.skills).grow) return {status:400,body:{error:'Pszenica jeszcze ro\u015Bnie.'}};
+    data.crops.splice(i,1);
+    slotAdd(data.slots,'wheat',2);
+    slotAdd(data.slots,'wheat_seeds',1);
+    addXpData(data,req.user.sub,2);
+    return {status:200,body:{success:true,crops:data.crops,invSlots:data.slots}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.get('/api/game/worlds',auth,asyncRoute(async(req,res)=>{
+  const d=loadUser(req.user.sub);
+  res.json({mode:d.mode||null,worldId:d.worldId||null,worlds:(d.worlds||[]).map(w=>({id:w.id,name:w.name}))});
+}));
+app.post('/api/game/worlds/new',auth,asyncRoute(async(req,res)=>{
+  const name=String(req.body.name||'').trim().slice(0,32);
+  const out=await withUser(req.user.sub,async data=>{
+    if(!Array.isArray(data.worlds)) data.worlds=[];
+    if(data.worlds.length>=50) return {status:400,body:{error:'Limit 50 \u015Bwiat\u00F3w.'}};
+    const id='w'+Date.now().toString(36);
+    const w={id,name:name||('\u015Awiat '+(data.worlds.length+1)),blocks:[],removed:[],fills:[],crops:[]};
+    data.worlds.push(w);
+    data.blocks=w.blocks;data.removed=w.removed;data.fills=w.fills;data.crops=w.crops;
+    data.worldId=id;data.mode='sp';
+    return {status:200,body:{success:true,mode:'sp',worldId:id,worlds:data.worlds.map(x=>({id:x.id,name:x.name}))}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/worlds/select',auth,asyncRoute(async(req,res)=>{
+  const id=String(req.body.id||'');
+  const out=await withUser(req.user.sub,async data=>{
+    const w=(data.worlds||[]).find(x=>x.id===id);
+    if(!w) return {status:404,body:{error:'Nie ma takiego \u015Bwiata.'}};
+    data.blocks=w.blocks;data.removed=w.removed;data.fills=w.fills;data.crops=w.crops;
+    data.worldId=id;data.mode='sp';
+    return {status:200,body:{success:true,mode:'sp',worldId:id}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/worlds/delete',auth,asyncRoute(async(req,res)=>{
+  const id=String(req.body.id||'');
+  const out=await withUser(req.user.sub,async data=>{
+    const i=(data.worlds||[]).findIndex(x=>x.id===id);
+    if(i<0) return {status:404,body:{error:'Nie ma takiego \u015Bwiata.'}};
+    data.worlds.splice(i,1);
+    if(data.worldId===id){
+      if(!data.worlds.length){ data.worlds.push({id:'w'+Date.now().toString(36),name:'\u015Awiat 1',blocks:[],removed:[],fills:[],crops:[]}); }
+      const w=data.worlds[0];
+      data.blocks=w.blocks;data.removed=w.removed;data.fills=w.fills;data.crops=w.crops;data.worldId=w.id;
+    }
+    return {status:200,body:{success:true,mode:data.mode,worldId:data.worldId,worlds:data.worlds.map(x=>({id:x.id,name:x.name}))}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/worlds/mode',auth,asyncRoute(async(req,res)=>{
+  const mode=req.body.mode==='mp'?'mp':'sp';
+  const out=await withUser(req.user.sub,async data=>{
+    if(mode==='sp'&&data.worldId){
+      const w=(data.worlds||[]).find(x=>x.id===data.worldId);
+      if(w){ data.blocks=w.blocks;data.removed=w.removed;data.fills=w.fills;data.crops=w.crops; }
+    }
+    data.mode=mode;
+    return {status:200,body:{success:true,mode}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/world/mode',auth,asyncRoute(async(req,res)=>{
+  const mode=req.body.mode==='public'?'public':'private';
+  const out=await withUser(req.user.sub,async data=>{ data.worldMode=mode; return {status:200,body:{success:true,mode}}; });
+  res.status(out.status).json(out.body);
 }));
 app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
   const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y));
   if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>30000||y>30000) return res.status(400).json({error:'Nieprawidłowe pole.'});
-  const now=Date.now(); if(now-(lastMine.get(req.user.sub)||0)<180) return res.status(429).json({error:'Zwolnij!'}); lastMine.set(req.user.sub,now);
+  const now=Date.now();
   const px=Number(req.body.px),py=Number(req.body.py);
   if(!Number.isFinite(px)||!Number.isFinite(py)) return res.status(400).json({error:'Brak pozycji.'});
-  const prev=posCache.get(req.user.sub);
-  if(prev&&Math.abs(px-prev.x)+Math.abs(py-prev.y)>6+(now-prev.t)/1000*9) return res.status(400).json({error:'Zbyt szybki ruch.'});
-  if(Math.abs(x-px)+Math.abs(y-py)>3) return res.status(400).json({error:'Możesz kopać tylko w promieniu 3 kratek.'});
-  posCache.set(req.user.sub,{x:px,y:py,t:now});
+  if(Math.abs(x-px)+Math.abs(y-py)>3.5) return res.status(400).json({error:'Możesz kopać tylko w promieniu 3 kratek.'});
   const out=await withUser(req.user.sub,async data=>{
-    const c=await pool.getConnection();
-    try {
-      await c.beginTransaction();
-      let key,qty=1;
-      const bi=data.blocks.findIndex(b=>b.x===x&&b.y===y);
-      if(bi>=0){ key=data.blocks[bi].blockKey; data.blocks.splice(bi,1); }
-      else {
-        const gone=data.removed.some(b=>b.x===x&&b.y===y);
-        const r=gone?null:resourceAt(x,y);
-        if(!r){await c.rollback();return {status:400,error:'Nie ma tu czego zbierać.'};}
-        const need=TOOL_NEED[r];
+    await ensureXp(data,req.user.sub);
+    const fillT=(data.fills||[]).find(f=>f.x===x&&f.y===y);
+    const blkT=fillT||data.blocks.find(b=>b.x===x&&b.y===y);
+    let dur=0;
+    if(blkT) dur=BLOCK_HARDNESS[blkT.blockKey]||1;
+    else if(!data.removed.some(b=>b.x===x&&b.y===y)){
+      const rr=resourceAt(x,y);
+      if(rr){
+        const base=RESOURCE_HARDNESS[rr]||1;
+        const need=TOOL_NEED[rr];
+        let power=1;
         if(need){
-          const ok=TIERS.slice(TIERS.indexOf(need));
-          const [t]=await c.execute('SELECT 1 FROM inventory WHERE user_id=? AND quantity>0 AND item_key IN ('+ok.map(()=>'?').join(',')+') LIMIT 1',[req.user.sub,...ok]);
-          if(!t[0]){await c.rollback();return {status:400,error:'Potrzebujesz: '+ITEMS[need][0]+' (lub lepszego).'};}
+          const okT=TIERS.slice(TIERS.indexOf(need));
+          const tool=okT.find(t=>slotTotal(data.slots,t)>0);
+          if(tool) power=TOOL_POWER[tool]||1;
         }
-        [key,qty]=DROPS[r];
-        data.removed.push({x,y});
-        if(r==='tree'&&Math.random()<.2) await grant(c,req.user.sub,'apple',1);
-        await addXp(c,req.user.sub,r==='diamond_ore'?15:r==='gold_ore'?8:r==='iron_ore'?5:2);
+        dur=base/power;
+      } else {
+        const tt=tileAt(x,y);
+        if(TILE_DROPS[tt]) dur=HARDNESS[tt]||.6;
       }
-      await grant(c,req.user.sub,key,qty);
-      await c.commit();
-      return {status:200,body:{success:true,x,y,blockKey:key,name:(ITEMS[key]||[key])[0],qty}};
-    } catch(e){await c.rollback();throw e;} finally{c.release();}
+    }
+    const minGap=Math.max(120,Math.round(dur*500));
+    if(now-(lastMine.get(req.user.sub)||0)<minGap) return {status:429,error:'Zwolnij!'};
+    lastMine.set(req.user.sub,now);
+    const ok=(key,qty)=>({status:200,body:{success:true,x,y,blockKey:key,name:(ITEMS[key]||[key])[0],qty,invSlots:data.slots}});
+    // zasypana dziura: odkopujemy blok i dziura wraca
+    const fi=(data.fills||[]).findIndex(f=>f.x===x&&f.y===y);
+    if(fi>=0){ const key=data.fills[fi].blockKey; data.fills.splice(fi,1); data.removed.push({x,y}); slotAdd(data.slots,key,1); addXpData(data,req.user.sub,1); return ok(key,1); }
+    // postawiony blok
+    const bi=data.blocks.findIndex(b=>b.x===x&&b.y===y);
+    if(bi>=0){ const key=data.blocks[bi].blockKey; data.blocks.splice(bi,1); data.removed.push({x,y}); slotAdd(data.slots,key,1); addXpData(data,req.user.sub,1); return ok(key,1); }
+    if(data.removed.some(b=>b.x===x&&b.y===y)) return {status:400,body:{error:'Ta kratka jest już wykopana.'}};
+    const r=resourceAt(x,y);
+    if(r){
+      const need=TOOL_NEED[r];
+      if(need){
+        const okTools=TIERS.slice(TIERS.indexOf(need));
+        if(!okTools.some(t=>slotTotal(data.slots,t)>0)) return {status:400,body:{error:'Potrzebujesz: '+ITEMS[need][0]+' (lub lepszego).'}};
+      }
+      if(need) useTool(data,need);
+      const [key,qty]=DROPS[r];
+      data.removed.push({x,y});
+      if(r==='tree'&&Math.random()<.2) slotAdd(data.slots,'apple',1);
+      slotAdd(data.slots,key,qty);
+      if(r==='stone'&&Math.random()<.25) slotAdd(data.slots,'cobblestone',1);
+      addXpData(data,req.user.sub,r==='diamond_ore'?15:r==='gold_ore'?8:r==='iron_ore'?5:2);
+      return ok(key,qty);
+    }
+    const t=tileAt(x,y);
+    const drop=TILE_DROPS[t];
+    if(drop){ const key=(t==='sand'&&Math.random()<.12)?'gravel':drop[0]; if((t==='grass'||t==='flower')&&Math.random()<.12) slotAdd(data.slots,'wheat_seeds',1); slotAdd(data.slots,key,drop[1]); data.removed.push({x,y}); addXpData(data,req.user.sub,1); return ok(key,drop[1]); }
+    return {status:400,body:{error:'Nie ma tu czego zbierać.'}};
   });
   if(out.status!==200) return res.status(out.status).json({error:out.error});
   res.json(out.body);
@@ -265,28 +438,30 @@ app.post('/api/game/world/mine',auth,asyncRoute(async(req,res)=>{
 app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
   const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y)), itemKey=String(req.body.itemKey||'');
   if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>30000||y>30000) return res.status(400).json({error:'Nieprawidłowe pole.'});
-  if(!['block-dirt','block-stone','block-wood','torch'].includes(itemKey)) return res.status(400).json({error:'Tego przedmiotu nie można postawić.'});
+  if(!['block-dirt','block-stone','block-wood','torch','crafting_table','bed','furnace','alchemy_table'].includes(itemKey)) return res.status(400).json({error:'Tego przedmiotu nie można postawić.'});
   const px=Number(req.body.px),py=Number(req.body.py);
   if(!Number.isFinite(px)||!Number.isFinite(py)) return res.status(400).json({error:'Brak pozycji.'});
   if(Math.abs(x-px)+Math.abs(y-py)>3) return res.status(400).json({error:'Budować można tylko w promieniu 3 kratek.'});
   const out=await withUser(req.user.sub,async data=>{
-    if(data.blocks.some(b=>b.x===x&&b.y===y)) return {status:400,error:'To miejsce jest już zajęte.'};
+    if(data.blocks.some(b=>b.x===x&&b.y===y)) return {status:400,body:{error:'To miejsce jest już zajęte.'}};
     const t=tileAt(x,y);
-    if(['water','bank','house','mineentry','mineexit','farm','minewall','path'].includes(t)) return {status:400,error:'Nie można budować na tym polu.'};
-    if(CHESTS.some(ch=>ch.x===x&&ch.y===y)||NPCS.some(n=>n.x===x&&n.y===y)) return {status:400,error:'To pole jest zajęte.'};
+    if(['water','bank','house','mineentry','mineexit','farm','minewall'].includes(t)) return {status:400,body:{error:'Nie można budować na tym polu.'}};
+    if(CHESTS.some(ch=>ch.x===x&&ch.y===y)||NPCS.some(n=>n.x===x&&n.y===y)) return {status:400,body:{error:'To pole jest zajęte.'}};
+    if((data.crops||[]).some(c=>c.x===x&&c.y===y)) return {status:400,body:{error:'Co\u015B tu ro\u015Bnie.'}};
     const gone=data.removed.some(b=>b.x===x&&b.y===y);
-    if(!gone&&resourceAt(x,y)) return {status:400,error:'Najpierw usuń przeszkodę.'};
+    if(!gone&&resourceAt(x,y)) return {status:400,body:{error:'Najpierw usuń przeszkodę.'}};
     const c=await pool.getConnection();
     try {
       await c.beginTransaction();
-      if(await countItem(c,req.user.sub,itemKey)<1){await c.rollback();return {status:400,error:'Brak tego bloku w ekwipunku.'};}
+      if(await countItem(c,req.user.sub,itemKey)<1){await c.rollback();return {status:400,body:{error:'Brak tego bloku w ekwipunku.'}};}
       await consume(c,req.user.sub,itemKey,1);
       await c.commit();
     } catch(e){await c.rollback();throw e;} finally{c.release();}
     data.removed=data.removed.filter(b=>!(b.x===x&&b.y===y));
-    data.blocks.push({x,y,blockKey:itemKey});
+    if(gone){ data.fills=data.fills||[]; data.fills.push({x,y,blockKey:itemKey}); }
+    else data.blocks.push({x,y,blockKey:itemKey});
     posCache.delete(req.user.sub);
-    return {status:200,body:{success:true,x,y,itemKey}};
+    return {status:200,body:{success:true,x,y,itemKey,fill:gone,invSlots:data.slots}};
   });
   if(out.status!==200) return res.status(out.status).json({error:out.error});
   res.json(out.body);
@@ -294,31 +469,66 @@ app.post('/api/game/world/place',auth,asyncRoute(async(req,res)=>{
 
 app.get('/api/game/progress',auth,asyncRoute(async(req,res)=>{
   const d=loadUser(req.user.sub);
-  res.json({done:d.done,recipes:d.recipes,chests:d.opened,mapUnlocked:d.mapUnlocked});
+  res.json({done:d.done,recipes:d.recipes,chests:d.opened,mapUnlocked:d.mapUnlocked,rep:d.rep||{}});
 }));
 app.post('/api/game/craft',auth,asyncRoute(async(req,res)=>{
-  const ing={};
-  for(const [k,v] of Object.entries(req.body.ingredients||{})){const n=Math.floor(Number(v));if(n>0&&n<=64&&k.length<64)ing[k]=n;}
-  const rec=matchRecipe(ing);
-  if(!rec) return res.status(400).json({error:'Nic z tego nie wyszło… spróbuj innej kombinacji.'});
+  const key=String(req.body.recipe||'');
+  const rec=RECIPES.find(r=>r.key===key);
+  if(!rec) return res.status(400).json({error:'Nieznana receptura.'});
+  const station=req.body.station==='table'?'table':'inventory';
+  const px=Number(req.body.px),py=Number(req.body.py);
   const out=await withUser(req.user.sub,async data=>{
-    const c=await pool.getConnection();
-    try {
-      await c.beginTransaction();
-      for(const [k,n] of Object.entries(rec.in)){
-        if(await countItem(c,req.user.sub,k)<n){await c.rollback();return {status:400,error:'Brakuje składników.'};}
-      }
-      for(const [k,n] of Object.entries(rec.in)) await consume(c,req.user.sub,k,n);
-      await grant(c,req.user.sub,rec.out[0],rec.out[1]);
-      const discovered=!data.recipes.includes(rec.key);
-      if(discovered) data.recipes.push(rec.key);
-      await addXp(c,req.user.sub,discovered?25:3);
-      await c.commit();
-      return {status:200,body:{success:true,recipe:rec.key,name:ITEMS[rec.out[0]][0],discovered}};
-    } catch(e){await c.rollback();throw e;} finally{c.release();}
+    await ensureSlots(req.user.sub); ensureGrid(data); await ensureXp(data,req.user.sub);
+    const st={slots:normSlots(req.body.slots!==undefined?req.body.slots:data.slots),grid:normSlots(req.body.grid!==undefined?req.body.grid:data.grid).slice(0,9),held:req.body.held!==undefined?(req.body.held?normSlots([req.body.held])[0]:null):data.held};
+    if(!sameItems(allItems(data),allItems(st))) return {status:409,body:{error:'Stan ekwipunku się zmienił.',slots:data.slots,grid:data.grid,held:data.held}};
+    if(station==='table'&&!((data.blocks||[]).some(b=>b.blockKey==='crafting_table'&&Number.isFinite(px)&&Number.isFinite(py)&&Math.abs(b.x-px)+Math.abs(b.y-py)<=3))) return {status:400,body:{error:'Potrzebujesz stołu rzemieślniczego.'}};
+    const gridKeys=st.grid.map(c=>c?c.k:null);
+    const found=matchShape(gridKeys,station==='table');
+    if(!found||found.key!==rec.key) return {status:400,body:{error:'Składniki nie pasują do recepty.'}};
+    const count=k=>st.grid.reduce((a,c)=>a+(c&&c.k===k?c.n:0),0);
+    const maxBatches=Math.max(0,Math.min(...Object.entries(rec.in).map(([k,need])=>Math.floor(count(k)/need))));
+    if(maxBatches<1) return {status:400,body:{error:'Brakuje składników.'}};
+    const times=Math.max(1,Math.min(maxBatches,Math.floor(Number(req.body.times)||1)));
+    for(const [k,need] of Object.entries(rec.in)){
+      let left=need*times;
+      for(let i=0;i<9&&left>0;i++){const c=st.grid[i];if(!c||c.k!==k)continue;const take=Math.min(c.n,left);c.n-=take;left-=take;if(c.n<=0)st.grid[i]=null}
+    }
+    slotAdd(st.slots,rec.out[0],rec.out[1]*times);
+    const discovered=!data.recipes.includes(rec.key);
+    if(discovered) data.recipes.push(rec.key);
+    addXpData(data,req.user.sub,discovered?25:3);
+    data.slots=st.slots;data.grid=st.grid;data.held=st.held;
+    return {status:200,body:{success:true,recipe:rec.key,name:ITEMS[rec.out[0]][0],discovered,times,qty:rec.out[1]*times,slots:data.slots,grid:data.grid,held:data.held}};
   });
-  if(out.status!==200) return res.status(out.status).json({error:out.error});
-  res.json(out.body);
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/furnace',auth,asyncRoute(async(req,res)=>{
+  const ore=String(req.body.ore||'');
+  const outItem=SMELT[ore];
+  if(!outItem) return res.status(400).json({error:'Tego nie da si\u0119 wytopi\u0107.'});
+  const px=Number(req.body.px), py=Number(req.body.py);
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub); ensureGrid(data); await ensureXp(data,req.user.sub);
+    const st={slots:normSlots(req.body.slots!==undefined?req.body.slots:data.slots),grid:normSlots(req.body.grid!==undefined?req.body.grid:data.grid).slice(0,9),held:req.body.held!==undefined?(req.body.held?normSlots([req.body.held])[0]:null):data.held};
+    if(!sameItems(allItems(data),allItems(st))) return {status:409,body:{error:'Stan ekwipunku si\u0119 zmieni\u0142.',slots:data.slots,grid:data.grid,held:data.held}};
+    if(!(data.blocks||[]).some(b=>b.blockKey==='furnace'&&Number.isFinite(px)&&Number.isFinite(py)&&Math.abs(b.x-px)+Math.abs(b.y-py)<=3)) return {status:400,body:{error:'Podejd\u017A do pieca.'}};
+    const cnt=k=>st.slots.reduce((a,x)=>a+(x&&x.k===k?x.n:0),0);
+    const have=cnt(ore);
+    if(have<1) return {status:400,body:{error:'Nie masz tej rudy.'}};
+    const perFuel=Math.max(1,FUEL_POWER.coal||4);
+    let n=Math.max(1,Math.min(64,Math.floor(Number(req.body.count)||1)));
+    n=Math.min(n,have);
+    let fuel=Math.ceil(n/perFuel);
+    if(cnt('coal')<fuel){ n=Math.min(n,cnt('coal')*perFuel); fuel=Math.ceil(n/perFuel); }
+    if(n<1) return {status:400,body:{error:'Brakuje w\u0119gla.'}};
+    const take=(k,q)=>{let left=q;for(let i=0;i<36&&left>0;i++){const x=st.slots[i];if(!x||x.k!==k)continue;const t=Math.min(x.n,left);x.n-=t;left-=t;if(x.n<=0)st.slots[i]=null}};
+    take(ore,n); take('coal',fuel);
+    slotAdd(st.slots,outItem,n);
+    addXpData(data,req.user.sub,n*2);
+    data.slots=st.slots;data.grid=st.grid;data.held=st.held;
+    return {status:200,body:{success:true,smelted:n,item:outItem,fuel,slots:data.slots,grid:data.grid,held:data.held}};
+  });
+  res.status(out.status).json(out.body);
 }));
 const rollLoot = table => {
   const out = [];
@@ -353,37 +563,42 @@ app.post('/api/game/chest/open',auth,asyncRoute(async(req,res)=>{
 
 const lastAttack=new Map(), combatState=new Map();
 app.post('/api/game/combat/attack',auth,asyncRoute(async(req,res)=>{
-  const spawn=MOB_SPAWNS.find(m=>m.id===String(req.body.mobId||''));
-  const def=spawn&&MOB_TYPES[spawn.type];
-  if(!spawn||!def) return res.status(404).json({error:'Nie ma tu takiego potwora.'});
+  const mobId=String(req.body.mobId||'');
+  const spawn=MOB_SPAWNS.find(m=>m.id===mobId);
+  const type=spawn?spawn.type:String(req.body.mobType||'');
+  const def=MOB_TYPES[type];
+  if(!def) return res.status(404).json({error:'Nie ma tu takiego potwora.'});
   const now=Date.now();
   if(now-(lastAttack.get(req.user.sub)||0)<220) return res.status(429).json({error:'Zwolnij z atakami!'});
   lastAttack.set(req.user.sub,now);
   const px=Number(req.body.px),py=Number(req.body.py),mx=Number(req.body.mx),my=Number(req.body.my);
   if(!Number.isFinite(px)||!Number.isFinite(py)||!Number.isFinite(mx)||!Number.isFinite(my)) return res.status(400).json({error:'Brak pozycji walki.'});
-  if(Math.abs(mx-spawn.x)+Math.abs(my-spawn.y)>44) return res.status(400).json({error:'Potwór odszedł za daleko od legowiska.'});
+  if(spawn&&Math.abs(mx-spawn.x)+Math.abs(my-spawn.y)>44) return res.status(400).json({error:'Potwór odszedł za daleko od legowiska.'});
   if(Math.abs(px-mx)+Math.abs(py-my)>5) return res.status(400).json({error:'Za daleko, aby trafić.'});
-  const key=req.user.sub+':'+spawn.id;
+  const key=req.user.sub+':'+mobId;
   let st=combatState.get(key);
   if(!st||now-st.seen>45000) st={hp:def.hp,seen:now,deadUntil:0};
   st.seen=now;
   if(st.deadUntil>now) return res.status(409).json({error:'Potwór jeszcze się nie odrodził.'});
   let weapon=String(req.body.weapon||'fist');
   if(!WEAPON_DAMAGE[weapon]) weapon='fist';
+  const wd=await ensureSlots(req.user.sub); await ensureXp(wd,req.user.sub);
+  let wi=-1;
+  if(weapon!=='fist'){ wi=wd.slots.findIndex(x=>x&&x.k===weapon); if(wi<0) weapon='fist'; }
   const c=await pool.getConnection();
   try{
     await c.beginTransaction();
-    if(weapon!=='fist'){
-      const [w]=await c.execute('SELECT quantity FROM inventory WHERE user_id=? AND item_key=? LIMIT 1',[req.user.sub,weapon]);
-      if(!w[0]||w[0].quantity<1) weapon='fist';
-    }
+    if(wi>=0&&DURABILITY[weapon]){ const ws=wd.slots[wi]; ws.d=(ws.d??DURABILITY[weapon])-1; if(ws.d<=0) wd.slots[wi]=null; saveUser(req.user.sub); }
     const base=WEAPON_DAMAGE[weapon], crit=Math.random()<.12;
-    const dmg=base+(crit?Math.max(1,Math.ceil(base*.6)):0);
+    const eq=equippedMap(wd);
+    const armorPts=ARMOR_SLOTS.reduce((a,sl)=>a+(eq[sl]&&ARMOR[eq[sl]]?ARMOR[eq[sl]].points:0),0);
+    const reduce=Math.min(.6,armorPts*.02);
+    const dmg=Math.max(1,Math.round((base+levelStats(wd.level||1).dmg+skillEffects(skillsOf(wd)).dmg+(crit?Math.max(1,Math.ceil(base*.6)):0))*(1-reduce)));
     st.hp-=dmg;
     let killed=false,loot=[],xp=0;
     if(st.hp<=0){
       killed=true; st.hp=def.hp; st.deadUntil=now+20000;
-      for(const l of rollLoot(LOOT_TABLES[spawn.type])){
+      for(const l of rollLoot(LOOT_TABLES[type])){
         await grant(c,req.user.sub,l.key,l.qty);
         loot.push({itemKey:l.key,itemName:(ITEMS[l.key]||[l.key])[0],quantity:l.qty});
       }
@@ -392,7 +607,7 @@ app.post('/api/game/combat/attack',auth,asyncRoute(async(req,res)=>{
     }
     combatState.set(key,st);
     await c.commit();
-    res.json({success:true,damage:dmg,crit,hp:Math.max(0,st.hp),maxHp:def.hp,killed,loot,xp,weapon});
+    res.json({success:true,damage:dmg,crit,hp:Math.max(0,st.hp),maxHp:def.hp,killed,loot,xp,weapon,invSlots:(await ensureSlots(req.user.sub)).slots});
   }catch(e){await c.rollback();throw e;}finally{c.release();}
 }));
 
@@ -402,19 +617,39 @@ app.put('/api/game/player/state',auth,asyncRoute(async(req,res)=>{
   await pool.execute('UPDATE users SET health=?,hunger=?,energy=? WHERE id=?',[health,hunger,energy,req.user.sub]);
   res.json({success:true,health,hunger,energy});
 }));
+const presence=new Map();
+const chatLog = []; let chatSeq = 0; const lastChat = new Map();
+app.get('/api/game/chat', auth, (req, res) => {
+  const since = Number(req.query.since) || 0;
+  res.json({ messages: chatLog.filter(m => m.id > since).slice(-60), last: chatLog.length ? chatLog[chatLog.length - 1].id : 0 });
+});
+app.post('/api/game/chat', auth, (req, res) => {
+  const now = Date.now();
+  if (now - (lastChat.get(req.user.sub) || 0) < 1200) return res.status(429).json({ error: 'Zwolnij z czatem!' });
+  lastChat.set(req.user.sub, now);
+  const text = String(req.body.text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  if (!text) return res.status(400).json({ error: 'Pusta wiadomo\u015B\u0107.' });
+  const name = String(req.body.name || 'W\u0119drowiec').slice(0, 24);
+  const msg = { id: ++chatSeq, at: now, name, text };
+  chatLog.push(msg); if (chatLog.length > 200) chatLog.shift();
+  res.json({ success: true, message: msg });
+});
 app.post('/api/game/presence',auth,asyncRoute(async(req,res)=>{
   const x=Math.floor(Number(req.body.x)), y=Math.floor(Number(req.body.y));
   if(!Number.isFinite(x)||!Number.isFinite(y)) return res.status(400).json({error:'Nieprawidłowa pozycja.'});
   const zone=String(req.body.zone||'').slice(0,16)||(isMine(x,y)?'mine':'overworld');
-  await pool.execute('INSERT INTO world_presence(user_id,x,y,zone) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),zone=VALUES(zone),updated_at=CURRENT_TIMESTAMP',[req.user.sub,x,y,zone]);
+  const d=loadUser(req.user.sub);
+  presence.set(String(req.user.sub),{x,y,zone,t:Date.now(),username:String(req.body.name||'Wędrowiec').slice(0,32),level:Number(req.body.level)||d.level||1});
   res.json({success:true});
 }));
 app.get('/api/game/players',auth,asyncRoute(async(req,res)=>{
-  const [rows]=await pool.execute(`SELECT p.user_id AS id,p.x,p.y,p.zone,u.minecraft_username AS username,u.level
-    FROM world_presence p JOIN users u ON u.id=p.user_id
-    WHERE p.user_id<>? AND p.updated_at>NOW()-INTERVAL 25 SECOND
-    ORDER BY p.updated_at DESC LIMIT 32`,[req.user.sub]);
-  res.json({players:rows});
+  const me=String(req.user.sub), now=Date.now(), players=[];
+  for(const [id,p] of presence){
+    if(id===me||now-p.t>25000) continue;
+    players.push({id:Number(id),x:p.x,y:p.y,zone:p.zone,username:p.username,level:p.level});
+  }
+  players.sort((a,b)=>(presence.get(String(b.id))?.t||0)-(presence.get(String(a.id))?.t||0));
+  res.json({players:players.slice(0,32)});
 }));
 
 app.post('/api/game/quest/turnin',auth,asyncRoute(async(req,res)=>{
@@ -425,9 +660,9 @@ app.post('/api/game/quest/turnin',auth,asyncRoute(async(req,res)=>{
     try {
       await c.beginTransaction();
       if(data.done.includes(q.key)){await c.rollback();return {status:409,error:'To zadanie jest już ukończone.'};}
-      if(q.after&&!data.done.includes(q.after)){await c.rollback();return {status:400,error:'Najpierw ukończ poprzednie zadanie.'};}
+      if(q.after&&!data.done.includes(q.after)){await c.rollback();return {status:400,body:{error:'Najpierw ukończ poprzednie zadanie.'}};}
       for(const [k,n] of Object.entries(q.need)){
-        if(await countItem(c,req.user.sub,k)<n){await c.rollback();return {status:400,error:'Brakuje przedmiotów.'};}
+        if(await countItem(c,req.user.sub,k)<n){await c.rollback();return {status:400,body:{error:'Brakuje przedmiotów.'}};}
       }
       for(const [k,n] of Object.entries(q.need)) await consume(c,req.user.sub,k,n);
       await c.execute('UPDATE users SET mcoins=mcoins+? WHERE id=?',[q.reward.mcoins,req.user.sub]);
@@ -438,22 +673,34 @@ app.post('/api/game/quest/turnin',auth,asyncRoute(async(req,res)=>{
       data.done.push(q.key);
       for(const r of q.reward.recipes) if(!data.recipes.includes(r)) data.recipes.push(r);
       if(q.reward.items&&q.reward.items.map) data.mapUnlocked=true;
-      return {status:200,body:{success:true,reward:q.reward,mapUnlocked:data.mapUnlocked}};
+      data.rep={...(data.rep||{}),[q.npc]:((data.rep||{})[q.npc]||0)+10};
+      return {status:200,body:{success:true,reward:q.reward,mapUnlocked:data.mapUnlocked,invSlots:data.slots,rep:data.rep}};
     } catch(e){await c.rollback();throw e;} finally{c.release();}
   });
   if(out.status!==200) return res.status(out.status).json({error:out.error});
   res.json(out.body);
 }));
+app.get('/api/game/state',auth,asyncRoute(async(req,res)=>{
+  const [r]=await pool.execute('SELECT id,email,minecraft_username,mcoins,level,experience,health,hunger,energy,position_x,position_y FROM users WHERE id=?',[req.user.sub]);
+  const u=r[0]; if(!u) return res.status(404).json({error:'Konto nie istnieje.'});
+  const d=await ensureSlots(req.user.sub);
+  if(d.xp!==undefined){ u.experience=d.xp; u.level=1+Math.floor(d.xp/100); }
+  res.json({user:publicUser(u),inventory:slotsToInventory(d.slots)});
+}));
 app.get('/api/game/overview',auth,asyncRoute(async(req,res)=>{
   const u=await getUser(req.user.sub);if(!u)return res.status(404).json({error:'Konto nie istnieje.'});
-  const [visitQuest]=await pool.execute('SELECT id FROM quests WHERE quest_key=?',['daily-visit']);
-  if(visitQuest[0]) await pool.execute('INSERT INTO user_quests(user_id,quest_id,progress) VALUES(?,?,1) ON DUPLICATE KEY UPDATE progress=GREATEST(progress,1)',[u.id,visitQuest[0].id]);
-  const [inventory]=await pool.execute('SELECT item_key AS itemKey,MAX(item_name) AS itemName,MAX(rarity) AS rarity,CAST(SUM(quantity) AS UNSIGNED) AS quantity FROM inventory WHERE user_id=? AND quantity>0 GROUP BY item_key ORDER BY MIN(id)',[u.id]);
+  const ud0=loadUser(u.id);
+  const visitId=await dailyVisitId();
+  if(visitId&&!ud0.visitLogged){ ud0.visitLogged=true; await pool.execute('INSERT INTO user_quests(user_id,quest_id,progress) VALUES(?,?,1) ON DUPLICATE KEY UPDATE progress=GREATEST(progress,1)',[u.id,visitId]); }
+  
+  const inventory=slotsToInventory((await ensureSlots(u.id)).slots);
   const [quests]=await pool.execute(`SELECT q.quest_key AS id,q.title,q.description,q.reward,
     COALESCE(p.progress,0) AS progress,q.target,
     COALESCE(p.claimed,0) AS claimed
     FROM quests q LEFT JOIN user_quests p ON p.quest_id=q.id AND p.user_id=? WHERE q.active=1 ORDER BY q.sort_order,q.id`,[u.id]);
   const [products]=await pool.execute('SELECT id,product_key AS productKey,name,description,price,rarity,item_key AS itemKey FROM shop_products WHERE active=1 ORDER BY sort_order,id');
+  const ud=loadUser(u.id);
+  if(ud.xp!==undefined){ u.experience=ud.xp; u.level=1+Math.floor(ud.xp/100); }
   res.json({user:publicUser(u),inventory,quests:quests.map(q=>({...q,total:q.target,done:q.progress>=q.target,claimed:Boolean(q.claimed)})),products});
 }));
 
@@ -491,6 +738,39 @@ app.post('/api/game/chest/get',auth,asyncRoute(async(req,res)=>{
   });
   res.json(out);
 }));
+app.post('/api/game/chest/sort',auth,asyncRoute(async(req,res)=>{
+  const chest=CHESTS.find(c=>c.id===String(req.body.id||''));
+  if(!chest) return res.status(404).json({error:'Nie znaleziono skrzyni.'});
+  const out=await withUser(req.user.sub,async data=>{
+    const list=chestSlotsOf(data,chest.id).filter(Boolean).sort((a,b)=>String(a.itemName).localeCompare(String(b.itemName),'pl'));
+    const arr=Array.from({length:CHEST_SLOTS},()=>null);
+    list.forEach((x,i)=>{ if(i<CHEST_SLOTS) arr[i]=x; });
+    data.chests[chest.id]=arr;
+    return {status:200,body:{success:true,slots:chestSnapshot(data,chest.id)}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/chest/takeall',auth,asyncRoute(async(req,res)=>{
+  const chest=CHESTS.find(c=>c.id===String(req.body.id||''));
+  if(!chest) return res.status(404).json({error:'Nie znaleziono skrzyni.'});
+  if(!chestNear(chest,Number(req.body.px),Number(req.body.py))) return res.status(400).json({error:'Podejd\u017A bli\u017Cej skrzyni.'});
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    const slots=chestSlotsOf(data,chest.id);
+    let moved=0;
+    for(let i=0;i<slots.length;i++){
+      const st=slots[i]; if(!st) continue;
+      const before=st.quantity;
+      st.quantity=slotAdd(data.slots,st.itemKey,st.quantity);
+      moved+=before-st.quantity;
+      if(st.quantity<=0) slots[i]=null;
+    }
+    return {status:200,body:{success:true,slots:chestSnapshot(data,chest.id),invSlots:data.slots,moved}};
+  });
+  res.status(out.status).json(out.body);
+}));
+
+
 app.post('/api/game/chest/deposit',auth,asyncRoute(async(req,res)=>{
   const chest=CHESTS.find(c=>c.id===String(req.body.id||''));
   if(!chest) return res.status(404).json({error:'Nie znaleziono skrzyni.'});
@@ -502,12 +782,12 @@ app.post('/api/game/chest/deposit',auth,asyncRoute(async(req,res)=>{
     try{
       await c.beginTransaction();
       await seedChest(c,req.user.sub,data,chest);
-      if(await countItem(c,req.user.sub,key)<qty){await c.rollback();return {status:400,error:'Nie masz tylu sztuk.'};}
-      if(chestCapacity(data,chest.id,key)<qty){await c.rollback();return {status:400,error:'W skrzyni nie ma miejsca.'};}
+      if(await countItem(c,req.user.sub,key)<qty){await c.rollback();return {status:400,body:{error:'Nie masz tylu sztuk.'}};}
+      if(chestCapacity(data,chest.id,key)<qty){await c.rollback();return {status:400,body:{error:'W skrzyni nie ma miejsca.'}};}
       await consume(c,req.user.sub,key,qty);
       const placed=chestPut(data,chest.id,key,qty);
       await c.commit();
-      return {status:200,body:{slots:chestSnapshot(data,chest.id),placed}};
+      return {status:200,body:{slots:chestSnapshot(data,chest.id),placed,invSlots:data.slots}};
     }catch(e){await c.rollback();throw e;}finally{c.release();}
   });
   if(out.status!==200) return res.status(out.status).json({error:out.error});
@@ -525,13 +805,13 @@ app.post('/api/game/chest/withdraw',auth,asyncRoute(async(req,res)=>{
       await c.beginTransaction();
       await seedChest(c,req.user.sub,data,chest);
       const slots=chestSlotsOf(data,chest.id), s=slots[slot];
-      if(!s){await c.rollback();return {status:400,error:'Pusty slot.'};}
+      if(!s){await c.rollback();return {status:400,body:{error:'Pusty slot.'}};}
       const take=Math.min(qty,s.quantity), key=s.itemKey;
       await grant(c,req.user.sub,key,take);
       await c.commit();
       s.quantity-=take;
       if(s.quantity<=0) slots[slot]=null;
-      return {status:200,body:{slots:chestSnapshot(data,chest.id),taken:take,itemKey:key}};
+      return {status:200,body:{slots:chestSnapshot(data,chest.id),taken:take,itemKey:key,invSlots:data.slots}};
     }catch(e){await c.rollback();throw e;}finally{c.release();}
   });
   if(out.status!==200) return res.status(out.status).json({error:out.error});
@@ -548,25 +828,195 @@ app.post('/api/game/potion/use',auth,asyncRoute(async(req,res)=>{
     await consume(c,req.user.sub,key,1);
     if(key==='potion_heal') await c.execute('UPDATE users SET health=100 WHERE id=?',[req.user.sub]);
     await c.commit();
-    res.json({success:true,effect:key==='potion_heal'?'heal':'speed',duration:key==='potion_speed'?60000:0});
+    res.json({success:true,effect:key==='potion_heal'?'heal':'speed',duration:key==='potion_speed'?60000:0,invSlots:(await ensureSlots(req.user.sub)).slots});
   }catch(e){await c.rollback();throw e;}finally{c.release();}
+}));
+const FOOD_VALUES={apple:15,bread:25,wheat:5,golden_apple:40,rotten_flesh:8,cod:6,salmon:8,tropical_fish:4};
+app.post('/api/game/eat',auth,asyncRoute(async(req,res)=>{
+  const key=String(req.body.itemKey||'');
+  const val=FOOD_VALUES[key];
+  if(!val) return res.status(400).json({error:'Tego nie da si\u0119 zje\u015B\u0107.'});
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    if(slotTotal(data.slots,key)<1) return {status:400,body:{error:'Nie masz tego.'}};
+    const [r]=await pool.execute('SELECT hunger FROM users WHERE id=?',[req.user.sub]);
+    const cur=Number(r[0]?.hunger||0);
+    if(cur>=100) return {status:400,body:{error:'Jeste\u015B najedzony.'}};
+    const next=Math.min(100,cur+val);
+    await pool.execute('UPDATE users SET hunger=? WHERE id=?',[next,req.user.sub]);
+    if(key==='golden_apple') await pool.execute('UPDATE users SET health=LEAST(100,health+10) WHERE id=?',[req.user.sub]);
+    slotTake(data.slots,key,1);
+    return {status:200,body:{success:true,hunger:next,invSlots:data.slots}};
+  });
+  res.status(out.status).json(out.body);
+}));
+
+app.post('/api/game/sell',auth,asyncRoute(async(req,res)=>{
+  const key=String(req.body.itemKey||'');
+  const qty=Math.max(1,Math.min(64,Math.floor(Number(req.body.qty)||1)));
+  if(!ITEMS[key]) return res.status(400).json({error:'Nie ma takiego przedmiotu.'});
+  const basePrice=SELL_PRICE[key]??RARITY_PRICE[ITEMS[key][1]]??1;
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    const price=Math.round(basePrice*skillEffects(data.skills).sell);
+    if(slotTotal(data.slots,key)<qty) return {status:400,body:{error:'Nie masz tylu sztuk.'}};
+    slotTake(data.slots,key,qty);
+    const earned=price*qty;
+    const [r]=await pool.execute('SELECT mcoins FROM users WHERE id=?',[req.user.sub]);
+    const total=Number(r[0]?.mcoins||0)+earned;
+    await pool.execute('UPDATE users SET mcoins=? WHERE id=?',[total,req.user.sub]);
+    await pool.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,earned,'Sprzedaż: '+ITEMS[key][0]]).catch(()=>{});
+    return {status:200,body:{success:true,earned,total,invSlots:data.slots}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/skills/respec', auth, asyncRoute(async (req, res) => {
+  const out = await withUser(req.user.sub, async data => {
+    await ensureSlots(req.user.sub); await ensureXp(data, req.user.sub);
+    const [u] = await pool.execute('SELECT mcoins FROM users WHERE id=?', [req.user.sub]);
+    if (Number(u[0]?.mcoins || 0) < 50) return { status: 400, body: { error: 'Respec kosztuje 50 MCOIN.' } };
+    await pool.execute('UPDATE users SET mcoins=mcoins-50 WHERE id=?', [req.user.sub]);
+    data.skills = { miner: 0, warrior: 0, farmer: 0 };
+    return { status: 200, body: { success: true, skills: data.skills, available: skillPoints(data), level: data.level || 1, paid: 50 } };
+  });
+  res.status(out.status).json(out.body);
+}));
+app.get('/api/game/skills', auth, asyncRoute(async (req, res) => {
+  const d = await ensureSlots(req.user.sub); await ensureXp(d, req.user.sub);
+  res.json({ skills: skillsOf(d), available: skillPoints(d), level: d.level || 1 });
+}));
+app.post('/api/game/crypt/open',auth,asyncRoute(async(req,res)=>{
+  const out=await withUser(req.user.sub,async data=>{
+    await ensureSlots(req.user.sub);
+    if(data.cryptOpen) return {status:200,body:{success:true,already:true,invSlots:data.slots}};
+    if(slotTotal(data.slots,'crypt_key')<1) return {status:400,body:{error:'Potrzebujesz klucza do krypty.'}};
+    slotTake(data.slots,'crypt_key',1);
+    data.cryptOpen=true;
+    addXpData(data,req.user.sub,20);
+    return {status:200,body:{success:true,invSlots:data.slots}};
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/skills/spend', auth, asyncRoute(async (req, res) => {
+  const tree = String(req.body.tree || '');
+  if (!['miner', 'warrior', 'farmer'].includes(tree)) return res.status(400).json({ error: 'Nie ma takiej \u015Bcie\u017Cki.' });
+  const out = await withUser(req.user.sub, async data => {
+    await ensureSlots(req.user.sub); await ensureXp(data, req.user.sub);
+    const sk = skillsOf(data);
+    if (skillPoints(data) < 1) return { status: 400, body: { error: 'Brak punkt\u00F3w umiej\u0119tno\u015Bci.' } };
+    if (sk[tree] >= SKILL_MAX) return { status: 400, body: { error: 'Ta \u015Bcie\u017Cka jest ju\u017C maksymalna.' } };
+    data.skills = { ...sk, [tree]: sk[tree] + 1 };
+    return { status: 200, body: { success: true, skills: data.skills, available: skillPoints(data), level: data.level || 1 } };
+  });
+  res.status(out.status).json(out.body);
+}));
+const FISH_LOOT = [['cod', 1, 40], ['salmon', 1, 20], ['tropical_fish', 1, 5], ['string', 1, 10], ['leather', 1, 8], ['bone', 1, 8], ['slime_ball', 1, 5], ['gunpowder', 1, 2], ['ender_pearl', 1, 1.5], ['golden_apple', 1, 0.5]];
+const lastFish = new Map();
+app.post('/api/game/fish', auth, asyncRoute(async (req, res) => {
+  const now = Date.now();
+  if (now - (lastFish.get(req.user.sub) || 0) < 4000) return res.status(429).json({ error: 'Zaraz! W\u0119dka musi odpocz\u0105\u0107.' });
+  const px = Math.floor(Number(req.body.px)), py = Math.floor(Number(req.body.py));
+  const out = await withUser(req.user.sub, async data => {
+    await ensureSlots(req.user.sub); await ensureXp(data, req.user.sub);
+    if (slotTotal(data.slots, 'fishing_rod') < 1) return { status: 400, body: { error: 'Potrzebujesz w\u0119dki.' } };
+    let water = false;
+    for (let dy = -3; dy <= 3 && !water; dy++) for (let dx = -3; dx <= 3; dx++) { const t = tileAt(px + dx, py + dy); if (t === 'water' || t === 'bank') { water = true; break; } }
+    if (!water) return { status: 400, body: { error: 'Podejd\u017A do wody.' } };
+    lastFish.set(req.user.sub, now);
+    let roll = Math.random() * 100, pick = FISH_LOOT[0];
+    for (const l of FISH_LOOT) { if (roll < l[2]) { pick = l; break; } roll -= l[2]; }
+    slotAdd(data.slots, pick[0], pick[1]);
+    addXpData(data, req.user.sub, 2);
+    return { status: 200, body: { success: true, key: pick[0], name: (ITEMS[pick[0]] || [pick[0]])[0], qty: pick[1], invSlots: data.slots } };
+  });
+  res.status(out.status).json(out.body);
+}));
+const BREW = { potion_heal: { flower: 3, apple: 1 }, potion_speed: { flower: 2, slime_ball: 1 } };
+app.post('/api/game/brew', auth, asyncRoute(async (req, res) => {
+  const key = String(req.body.potion || '');
+  const rec = BREW[key];
+  if (!rec) return res.status(400).json({ error: 'Nie ma takiej mikstury.' });
+  const px = Number(req.body.px), py = Number(req.body.py);
+  const out = await withUser(req.user.sub, async data => {
+    await ensureSlots(req.user.sub); await ensureXp(data, req.user.sub);
+    const near = (data.blocks || []).some(b => b.blockKey === 'alchemy_table' && Number.isFinite(px) && Number.isFinite(py) && Math.abs(b.x - px) + Math.abs(b.y - py) <= 3);
+    if (!near) return { status: 400, body: { error: 'Podejd\u017A do sto\u0142u alchemicznego.' } };
+    for (const [k, n] of Object.entries(rec)) if (slotTotal(data.slots, k) < n) return { status: 400, body: { error: 'Brakuje: ' + (ITEMS[k] || [k])[0] + '.' } };
+    for (const [k, n] of Object.entries(rec)) slotTake(data.slots, k, n);
+    slotAdd(data.slots, key, 1);
+    addXpData(data, req.user.sub, 5);
+    return { status: 200, body: { success: true, name: (ITEMS[key] || [key])[0], invSlots: data.slots } };
+  });
+  res.status(out.status).json(out.body);
+}));
+let marketChain = Promise.resolve();
+const marketRows = async () => {
+  const [rows] = await pool.execute('SELECT id,seller_id,seller_name,item_key,qty,price,created_at FROM market_listings ORDER BY id DESC LIMIT 100');
+  return rows.map(r => ({ id: r.id, sellerId: String(r.seller_id), seller: r.seller_name, itemKey: r.item_key, itemName: (ITEMS[r.item_key] || [r.item_key])[0], qty: r.qty, price: r.price, at: new Date(r.created_at).getTime() }));
+};
+const lockMarket = async () => { const prev = marketChain; let rel; marketChain = new Promise(r => { rel = r; }); await prev; return rel; };
+app.get('/api/game/market', auth, asyncRoute(async (_req, res) => { res.json({ listings: await marketRows() }); }));
+app.post('/api/game/market/sell', auth, asyncRoute(async (req, res) => {
+  const key = String(req.body.itemKey || '');
+  const qty = Math.max(1, Math.min(64, Math.floor(Number(req.body.qty) || 1)));
+  const price = Math.max(1, Math.min(100000, Math.floor(Number(req.body.price) || 1)));
+  if (!ITEMS[key]) return res.status(400).json({ error: 'Nie ma takiego przedmiotu.' });
+  const out = await withUser(req.user.sub, async data => {
+    await ensureSlots(req.user.sub);
+    if (slotTotal(data.slots, key) < qty) return { status: 400, body: { error: 'Nie masz tylu sztuk.' } };
+    const [cnt] = await pool.execute('SELECT COUNT(*) AS n FROM market_listings WHERE seller_id=?', [req.user.sub]);
+    if (Number(cnt[0].n) >= 10) return { status: 400, body: { error: 'Limit 10 ofert.' } };
+    slotTake(data.slots, key, qty);
+    await pool.execute('INSERT INTO market_listings(seller_id,seller_name,item_key,qty,price) VALUES(?,?,?,?,?)', [req.user.sub, String(req.body.name || 'Gracz').slice(0, 24), key, qty, price]);
+    return { status: 200, body: { success: true, invSlots: data.slots, listings: await marketRows() } };
+  });
+  res.status(out.status).json(out.body);
+}));
+app.post('/api/game/market/buy', auth, asyncRoute(async (req, res) => {
+  const id = Number(req.body.id);
+  const rel = await lockMarket();
+  try {
+    const [rows] = await pool.execute('SELECT * FROM market_listings WHERE id=?', [id]);
+    const l = rows[0];
+    if (!l) return res.status(404).json({ error: 'Oferta ju\u017C nie istnieje.' });
+    if (String(l.seller_id) === String(req.user.sub)) return res.status(400).json({ error: 'To Twoja oferta.' });
+    const [u] = await pool.execute('SELECT mcoins FROM users WHERE id=?', [req.user.sub]);
+    if (Number(u[0]?.mcoins || 0) < l.price) return res.status(400).json({ error: 'Masz za ma\u0142o MCOIN.' });
+    const out = await withUser(req.user.sub, async data => {
+      await ensureSlots(req.user.sub);
+      let cap = 0;
+      for (const st of data.slots) { if (!st) cap += 64; else if (st.k === l.item_key) cap += Math.max(0, 64 - st.n); }
+      if (cap < l.qty) return { status: 400, body: { error: 'Plecak jest pe\u0142ny.' } };
+      const [del] = await pool.execute('DELETE FROM market_listings WHERE id=?', [id]);
+      if (!del.affectedRows) return { status: 404, body: { error: 'Oferta ju\u017C nie istnieje.' } };
+      await pool.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?', [l.price, req.user.sub]);
+      const sellerGets = l.price - Math.floor(l.price * .05);
+      await pool.execute('UPDATE users SET mcoins=mcoins+? WHERE id=?', [sellerGets, l.seller_id]);
+      slotAdd(data.slots, l.item_key, l.qty);
+      await pool.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)', [req.user.sub, -l.price, 'Targ: ' + (ITEMS[l.item_key] || [l.item_key])[0]]).catch(() => {});
+      await pool.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)', [l.seller_id, sellerGets, 'Targ: sprzeda\u017C ' + (ITEMS[l.item_key] || [l.item_key])[0]]).catch(() => {});
+      return { status: 200, body: { success: true, invSlots: data.slots, listings: await marketRows(), paid: l.price, fee: l.price - sellerGets } };
+    });
+    res.status(out.status).json(out.body);
+  } finally { rel(); }
 }));
 const NPC_SHOP={potion_heal:{price:40,recipe:'potion_heal'},potion_speed:{price:55,recipe:'potion_speed'}};
 app.post('/api/game/npc/buy',auth,asyncRoute(async(req,res)=>{
   const key=String(req.body.itemKey||''),offer=NPC_SHOP[key];
   if(!offer) return res.status(404).json({error:'Joniczka tego nie sprzedaje.'});
   const out=await withUser(req.user.sub,async data=>{
-    if(!data.recipes.includes(offer.recipe)) return {status:400,error:'Najpierw poznaj recepturę (zadania Joniczki).'};
+    const price=Math.max(1,Math.round(offer.price*(1-Math.min(.3,(data.rep?.joniczka||0)/500))));
+    if(!data.recipes.includes(offer.recipe)) return {status:400,body:{error:'Najpierw poznaj recepturę (zadania Joniczki).'}};
     const c=await pool.getConnection();
     try{
       await c.beginTransaction();
       const [u]=await c.execute('SELECT mcoins FROM users WHERE id=? FOR UPDATE',[req.user.sub]);
-      if(!u[0]||u[0].mcoins<offer.price){await c.rollback();return {status:400,error:'Masz za mało MCOIN.'};}
-      await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[offer.price,req.user.sub]);
-      await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-offer.price,'Zakup u Joniczki: '+ITEMS[key][0]]);
+      if(!u[0]||u[0].mcoins<price){await c.rollback();return {status:400,body:{error:'Masz za mało MCOIN.'}};}
+      await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[price,req.user.sub]);
+      await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-price,'Zakup u Joniczki: '+ITEMS[key][0]]);
       await grant(c,req.user.sub,key,1);
       await c.commit();
-      return {status:200,body:{success:true,message:'Kupiono: '+ITEMS[key][0]}};
+      return {status:200,body:{success:true,message:'Kupiono: '+ITEMS[key][0],invSlots:data.slots}};
     }catch(e){await c.rollback();throw e;}finally{c.release();}
   });
   if(out.status!==200) return res.status(out.status).json({error:out.error});
@@ -605,7 +1055,7 @@ app.post('/api/game/livicoin/exchange',auth,asyncRoute(async(req,res)=>{
       await c.beginTransaction();
       const cost=n*1000;
       const [u]=await c.execute('SELECT mcoins FROM users WHERE id=? FOR UPDATE',[req.user.sub]);
-      if(!u[0]||u[0].mcoins<cost){await c.rollback();return {status:400,error:'Potrzebujesz '+cost+' MCOIN.'};}
+      if(!u[0]||u[0].mcoins<cost){await c.rollback();return {status:400,body:{error:'Potrzebujesz '+cost+' MCOIN.'}};}
       await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[cost,req.user.sub]);
       await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-cost,'Wymiana na '+n+' LiviCoin']);
       await c.commit();
@@ -657,7 +1107,7 @@ app.post('/api/game/cape/buy',auth,asyncRoute(async(req,res)=>{
   const out=await withUser(req.user.sub,async data=>{
     data.capes=data.capes||[];
     if(data.capes.includes(key)) return {status:409,error:'Już masz tę pelerynkę.'};
-    if((data.livicoins||0)<cape.price) return {status:400,error:'Potrzebujesz '+cape.price+' LiviCoin.'};
+    if((data.livicoins||0)<cape.price) return {status:400,body:{error:'Potrzebujesz '+cape.price+' LiviCoin.'}};
     const c=await pool.getConnection();
     try{
       await c.beginTransaction();
@@ -686,7 +1136,7 @@ app.post('/api/game/cape/buy',auth,asyncRoute(async(req,res)=>{
 app.post('/api/game/cape/equip',auth,asyncRoute(async(req,res)=>{
   const key=req.body.cape===null||req.body.cape===''?null:String(req.body.cape);
   const out=await withUser(req.user.sub,async data=>{
-    if(key!==null&&!(data.capes||[]).includes(key)) return {status:400,error:'Nie masz tej pelerynki.'};
+    if(key!==null&&!(data.capes||[]).includes(key)) return {status:400,body:{error:'Nie masz tej pelerynki.'}};
     data.cape=key;
     return {status:200,body:{success:true,cape:data.cape}};
   });
@@ -705,7 +1155,7 @@ app.post('/api/shop/:id/buy',auth,asyncRoute(async(req,res)=>{
     await c.execute('UPDATE users SET mcoins=mcoins-? WHERE id=?',[p[0].price,req.user.sub]);
     await grant(c,req.user.sub,p[0].item_key,1);
     await c.execute('INSERT INTO coin_transactions(user_id,amount,reason) VALUES(?,?,?)',[req.user.sub,-p[0].price,'Zakup: '+p[0].name]);
-    await c.commit();res.json({success:true,message:'Zakupiono '+p[0].name});
+    await c.commit();res.json({success:true,message:'Zakupiono '+p[0].name,invSlots:(await ensureSlots(req.user.sub)).slots});
   }catch(e){await c.rollback();throw e;}finally{c.release();}
 }));
 
@@ -713,4 +1163,38 @@ app.get('/api/wallet/history',auth,asyncRoute(async(req,res)=>{
   const [rows]=await pool.execute('SELECT amount,reason,created_at AS createdAt FROM coin_transactions WHERE user_id=? ORDER BY id DESC LIMIT 30',[req.user.sub]);res.json({transactions:rows});
 }));
 app.use((err,_req,res,_next)=>{console.error(err);res.status(500).json({error:'Wyst¹pi³ b³¹d serwera.'});});
-app.listen(PORT,()=>console.log('MineStars API dzia³a na porcie '+PORT));
+const server=app.listen(PORT,()=>console.log('MineStars API dzia³a na porcie '+PORT));
+const wsClients=new Map();
+const playersFor=uid=>{const now=Date.now(),out=[];for(const [id,p] of presence){if(id===uid||now-p.t>25000)continue;out.push({id:Number(id),x:p.x,y:p.y,zone:p.zone,username:p.username,level:p.level});}return out.slice(0,32);};
+const pushPlayers=()=>{for(const [c,info] of wsClients) if(c.readyState===1) c.send(JSON.stringify({t:'players',players:playersFor(info.uid)}));};
+const wss=new WebSocketServer({server,path:'/ws'});
+wss.on('connection',(ws,req)=>{
+  let sub=null;
+  try{ const url=new URL(req.url,'http://x'); sub=jwt.verify(url.searchParams.get('token')||'',process.env.JWT_SECRET).sub; }catch{}
+  if(!sub){ try{ws.close(4001,'auth')}catch{}; return; }
+  const uid=String(sub);
+  wsClients.set(ws,{uid});
+  try{ ws.send(JSON.stringify({t:'chat',messages:chatLog.slice(-30)})); }catch{}
+  ws.on('message',raw=>{
+    let m; try{ m=JSON.parse(raw.toString()); }catch{ return; }
+    if(m.t==='presence'){
+      const x=Math.floor(Number(m.x)),y=Math.floor(Number(m.y));
+      if(Number.isFinite(x)&&Number.isFinite(y)){
+        presence.set(uid,{x,y,zone:String(m.zone||'overworld').slice(0,16),t:Date.now(),username:String(m.name||'W\u0119drowiec').slice(0,24),level:Number(m.level)||1});
+        pushPlayers();
+      }
+    } else if(m.t==='chat'){
+      const now=Date.now();
+      if(now-(lastChat.get(uid)||0)<1200) return;
+      lastChat.set(uid,now);
+      const text=String(m.text||'').replace(/\s+/g,' ').trim().slice(0,140);
+      if(!text) return;
+      const name=String(m.name||'W\u0119drowiec').slice(0,24);
+      const msg={id:++chatSeq,at:now,name,text};
+      chatLog.push(msg); if(chatLog.length>200)chatLog.shift();
+      for(const c of wsClients.keys()) if(c.readyState===1) c.send(JSON.stringify({t:'chat',message:msg}));
+    }
+  });
+  ws.on('close',()=>{ wsClients.delete(ws); });
+  ws.on('error',()=>{});
+});
