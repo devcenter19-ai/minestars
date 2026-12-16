@@ -13,7 +13,8 @@ export async function sendMail({ to, subject, html, text }) {
 }
 
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const ASSETS = () => process.env.MAIL_ASSET_BASE || 'http://15.235.126.124:5173/textures/';
+// Baza dla obrazków w mailach (np. https://twojadomena/textures/). Bez niej mail idzie bez grafiki.
+const ASSETS = () => { const v = String(process.env.MAIL_ASSET_BASE || '').trim(); return v ? (v.endsWith('/') ? v : v + '/') : ''; };
 
 // Wspólna, tabelkowa rama maila (działa w Gmailu, Outlooku i na telefonach).
 const shell = ({ preheader, title, intro, codeLabel, code, steps, note, image }) => `<!doctype html>
@@ -43,7 +44,7 @@ export function verifyMail({ code, nick }) {
   const html = shell({
     preheader: 'Twój kod potwierdzający: ' + code,
     title: 'Potwierdź swój adres e-mail',
-    intro: 'Cześć <b style="color:#f0dfb8;">' + esc(nick || 'Wędrowcze') + '</b>! Zanim wyślemy Ci kod peleryny, upewnijmy się, że ten adres jest Twój. Wpisz poniższy kod w sklepie w grze.',
+    intro: 'Cześć <b style="color:#f0dfb8;">' + esc(nick || 'Wędrowcze') + '</b>! Zanim kupisz pelerynę, potwierdź, że ten adres e-mail należy do Ciebie. Wpisz poniższy kod w sklepie w grze.',
     codeLabel: 'KOD POTWIERDZAJĄCY',
     code,
     steps: '',
@@ -66,4 +67,4 @@ export function capeMail({ code, capeName, nick, image }) {
   return { subject: 'MineStars: Twój kod do ' + capeName, html, text: 'Twój kod do ' + capeName + ': ' + code + '. Odbierz go na minecraft.net (Redeem).' };
 }
 
-export const assetUrl = f => ASSETS() + f;
+export const assetUrl = f => { const base = ASSETS(); return base ? base + f : ''; };

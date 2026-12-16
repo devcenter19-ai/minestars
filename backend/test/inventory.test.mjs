@@ -83,3 +83,19 @@ test('slotsToInventory sumuje i zachowuje nazwy oraz kolejność', () => {
   assert.deepEqual(inv[0], { itemKey: 'block-dirt', itemName: 'Ziemia', rarity: 'common', quantity: 69 });
   assert.equal(inv[1].itemKey, 'apple');
 });
+
+test('normSlots: zachowuje zaklęcia i odrzuca nieznane klucze', () => {
+  const out = normSlots([{ k: 'iron_sword', n: 1, d: 100, e: { sharp: 2, prot: 9, bogus: 3 } }]);
+  assert.deepEqual(out[0].e, { sharp: 2, prot: 3 });
+  const clean = normSlots([{ k: 'iron_sword', n: 1, d: 100, e: {} }]);
+  assert.equal(clean[0].e, undefined);
+});
+
+test('normSlots: zachowuje ulepszenie u (0..3)', () => {
+  const a = normSlots([{ k: 'iron_sword', n: 1, d: 100, u: 2 }]);
+  assert.equal(a[0].u, 2);
+  const b = normSlots([{ k: 'iron_sword', n: 1, d: 100, u: 9 }]);
+  assert.equal(b[0].u, 3);
+  const c = normSlots([{ k: 'iron_sword', n: 1, d: 100 }]);
+  assert.equal(c[0].u, undefined);
+});

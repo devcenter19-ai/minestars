@@ -5,3 +5,7 @@ backend/.env
 backend/users/
 
 /backend/world/
+
+pluginmc/config.yml
+
+backend/guilds/

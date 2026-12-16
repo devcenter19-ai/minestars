@@ -1,0 +1,16 @@
+{
+  "name": "MineStars — Minecraft RPG",
+  "short_name": "MineStars",
+  "description": "Przygodowa gra RPG w świecie voxel: kop, walcz, handluj i odkrywaj kopalnię głębin.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0b100d",
+  "theme_color": "#0b100d",
+  "lang": "pl",
+  "icons": [
+    { "src": "/textures/livi.png", "sizes": "any", "type": "image/png", "purpose": "any" },
+    { "src": "/textures/pele_home.png", "sizes": "any", "type": "image/png", "purpose": "maskable" }
+  ]
+}

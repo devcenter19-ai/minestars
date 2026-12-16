@@ -1,4 +1,4 @@
-import { ITEMS, MAX_STACK, DURABILITY } from '../../src/shared/game.js';
+import { ITEMS, MAX_STACK, DURABILITY, ARMOR } from '../../src/shared/game.js';
 
 export const SLOT_COUNT = 36;
 
@@ -15,10 +15,22 @@ export const normSlots = value => {
     const n = Math.floor(Number(s.n ?? s.quantity));
     if (!k || !ITEMS[k] || !Number.isFinite(n) || n < 1) continue;
     const max = DURABILITY[k];
-    if (max) {
+    if (max || ARMOR[k]) {
       const d = Math.floor(Number(s.d));
-      out[i] = { k, n: 1, d: Number.isFinite(d) && d > 0 ? Math.min(max, d) : max };
-    } else out[i] = { k, n: Math.min(MAX_STACK, n) };
+      // Zaklęcia trzymamy na slocie: {sharp,eff,prot} 0..3. Nieznane klucze odpadają.
+      const e = {};
+      if (s.e && typeof s.e === 'object') for (const key of ['sharp', 'eff', 'prot']) {
+        const lvl = Math.floor(Number(s.e[key]));
+        if (Number.isFinite(lvl) && lvl > 0) e[key] = Math.min(3, lvl);
+      }
+      const u = Math.max(0, Math.min(3, Math.floor(Number(s.u) || 0)));
+      // Nazwa z kowadła (pole `nm`): max 24 znaki, tylko sensowne znaki.
+      const nm = typeof s.nm === 'string' ? s.nm.replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+      out[i] = { k, n: 1, ...(max ? { d: Number.isFinite(d) && d > 0 ? Math.min(max, d) : max } : {}), ...(u ? { u } : {}), ...(Object.keys(e).length ? { e } : {}), ...(nm ? { nm } : {}) };
+    } else {
+      const nm = typeof s.nm === 'string' ? s.nm.replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+      out[i] = { k, n: Math.min(MAX_STACK, n), ...(nm ? { nm } : {}) };
+    }
   }
   return out;
 };
