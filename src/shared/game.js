@@ -7,43 +7,111 @@ export const WORLD_SEED = 20260607;
 export const seeded = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
 export const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
-// Góry: nieregularny masyw z poszarpanym brzegiem, zawsze obejmuje wejście do kopalni.
-// Góry usunięte — wokół kopalni jest zwykły teren, zostaje tylko wejście.
-const inMount = (x, y) => {
-  const blob = (cx, cy, r) => Math.hypot((x - cx) / r, (y - cy) / (r * .82)) + (hash(Math.floor(x / 3), Math.floor(y / 3)) - .5) * .3 < 1;
-  return blob(62, 22, 17) || blob(196, 74, 22) || blob(150, 196, 18);
+/* ---------- Szum świata (deterministyczny, bezstanowy) ---------- */
+const h2 = (ix, iy, seed) => {
+  let n = (Math.imul(ix | 0, 374761393) + Math.imul(iy | 0, 668265263) + Math.imul(seed | 0, 2246822519)) | 0;
+  n = Math.imul(n ^ n >>> 13, 1274126177);
+  return ((n ^ n >>> 16) >>> 0) / 4294967296;
 };
+const smooth = t => t * t * (3 - 2 * t);
+const noise2 = (x, y, seed = 0) => {
+  const xi = Math.floor(x), yi = Math.floor(y), u = smooth(x - xi), v = smooth(y - yi);
+  const a = h2(xi, yi, seed), b = h2(xi + 1, yi, seed), c = h2(xi, yi + 1, seed), d = h2(xi + 1, yi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+};
+// Wielooktawowy szum (fBm) w stylu terenu Minecrafta; wynik 0..1.
+export const fbm = (x, y, oct = 4, seed = 0) => {
+  let amp = 1, sum = 0, norm = 0;
+  for (let i = 0; i < oct; i++) { sum += noise2(x, y, seed + i * 131) * amp; norm += amp; amp *= .5; x *= 2.03; y *= 2.03; }
+  return sum / norm;
+};
+const SEED_T = (WORLD_SEED % 100003) + 11, SEED_M = SEED_T + 7919, SEED_H = SEED_T + 15551, SEED_R = SEED_T + 31193;
+
+// Góry: nieregularne masywy z poszarpanym brzegiem (szum + kotwice pasm), z dala od wsi i budowli.
+const MOUNTAIN_ANCHORS = [[64, 20, 17], [198, 76, 21], [152, 198, 17]];
+const inFlatZone = (x, y) => {
+  if (x >= 40 && x <= 54 && y >= 13 && y <= 25) return true; // plac kopalni
+  for (const v of VILLAGES) if (Math.hypot(x - v.x, y - v.y) < v.r + 7) return true;
+  for (const s of BASE_STRUCTS) if (x >= s.x - 6 && x < s.x + s.w + 6 && y >= s.y - 6 && y < s.y + s.h + 6) return true;
+  return false;
+};
+const mountainRaw = (x, y) => {
+  let best = 0;
+  for (const [cx, cy, r] of MOUNTAIN_ANCHORS) {
+    const warp = (fbm(x * .07 + 3.1, y * .07 - 1.7, 3, SEED_H) - .5) * .45;
+    const d = Math.hypot((x - cx) / r, (y - cy) / (r * .82)) + warp;
+    if (1 - d > best) best = 1 - d;
+  }
+  return Math.max(best, (fbm(x * .032, y * .032, 4, SEED_H + 17) - .65) * 3);
+};
+// Tani test zasięgu pasm — odrzuca większość pól bez liczenia szumu.
+const nearMount = (x, y) => MOUNTAIN_ANCHORS.some(([cx, cy, r]) => Math.abs(x - cx) < r * 1.5 && Math.abs(y - cy) < r * 1.5);
+const inMount = (x, y) => nearMount(x, y) && !inFlatZone(x, y) && mountainRaw(x, y) > .06;
 
 /* ---------- Biomy ---------- */
-// Klimat liczony z kilku niskoczęstotliwościowych fal – tanio i deterministycznie.
+// Regiony z szumowo poszarpanymi granicami; wynik dodatni = wnętrze krainy.
+const blob = (x, y, cx, cy, rx, ry, seed) =>
+  Math.hypot((x - cx) / rx, (y - cy) / ry) + (fbm(x * .055 + 1.3, y * .055 + 4.1, 3, seed) - .5) * .38;
+// Klimat liczony z szumu: temperatura i wilgotność jak w Minecraftcie.
 export function climate(x, y) {
-  const temp = Math.sin(x * .028 + 1.1) + Math.cos(y * .023 - .6) + Math.sin((x + y) * .015 + .4) * .8;
-  const moist = Math.cos(x * .021 - .8) + Math.sin(y * .026 + 2.1) + Math.cos((x - y) * .012 - .9) * .8;
+  const warp = (fbm(x * .02 + 9.2, y * .02 - 3.4, 2, SEED_R) - .5) * 10;
+  const temp = fbm((x + warp) * .015 + 13.1, (y - warp) * .015 - 4.2, 3, SEED_T) * 2 - 1;
+  const moist = fbm((x - warp) * .015 - 7.7, (y + warp) * .015 + 9.3, 3, SEED_M) * 2 - 1;
   return { temp, moist };
 }
+// Rzeka: naturalnie meandrująca wstęga z szumu (przecina drogę do kopalni na y≈19).
+export const riverX = y => Math.round(25 + Math.sin(y * .045) * 4 + Math.sin(y * .021) * 3 + (fbm(y * .045 + 1.7, 2.3, 3, SEED_R + 9) - .5) * 10);
+// Czysty test "czy to woda powierzchniowa" (rzeka + ocean) — używany przy rozstawianiu budynków,
+// zanim istnieje cache kafli. Trzymać zsynchronizowane z computeTileAt.
+export const riverMask = (x, y) => x <= 5 || (y > 140 && x <= 8) || Math.abs(x - riverX(y)) < 2;
+/* ---------- Jeziora śródlądowe ---------- */
+// Zagłębienia szumu tworzą jeziora (jak w MC). Wykluczone wokół wiosek, budowli i miejsc fabularnych,
+// żeby nie zalewały NPC, skrzyń ani wejść.
+const LAKE_SEED = SEED_R + 61;
+const lakeScore = (x, y) => fbm(x * .042 + 7.3, y * .042 - 2.9, 4, LAKE_SEED);
+const nearLandmark = (x, y) => {
+  for (const v of VILLAGES) if (Math.hypot(x - v.x, y - v.y) < v.r + 10) return true;
+  for (const s of BASE_STRUCTS) if (x >= s.x - 5 && x < s.x + s.w + 5 && y >= s.y - 5 && y < s.y + s.h + 5) return true;
+  for (const p of LANDMARK_POINTS) if (Math.hypot(x - p[0], y - p[1]) < 9) return true;
+  return false;
+};
+// Punkty fabularne zdefiniowane niżej w pliku — lista współrzędnych użyta tylko do wykluczeń jezior.
+const LANDMARK_POINTS = [[108, 64], [12, 14], [47, 19], [86, 66], [118, 147], [206, 57], [168, 118], [58, 218], [62, 48]];
+export const lakeAt = (x, y) => {
+  if (x <= 12 || Math.abs(x - riverX(y)) <= 6) return false;
+  if (lakeScore(x, y) <= .715) return false;
+  if (nearLandmark(x, y)) return false;
+  if (inMount(x, y)) return false;
+  return true;
+};
+// Piaszczysty brzeg wokół jezior — jak plaże w Minecraftcie.
+export const lakeShoreAt = (x, y) => {
+  if (x <= 12 || Math.abs(x - riverX(y)) <= 6) return false;
+  if (lakeScore(x, y) <= .675) return false;
+  if (nearLandmark(x, y)) return false;
+  if (inMount(x, y)) return false;
+  return true;
+};
 export function biome(x, y) {
-  // Regiony wiosek wygrywają z górami, żeby wioski zawsze pasowały do otoczenia.
-  if (x > 118 && x < 176 && y > 150 && y < 214) return 'jungle';
-  if (x > 188 && x < 230 && y > 98 && y < 146) return 'savanna';
+  // Krainy fabularne (wioski, świątynie, arena) mają stałe regiony z poszarpaną granicą.
+  if (blob(x, y, 147, 183, 32, 35, SEED_R + 1) < 1) return 'jungle';
+  if (blob(x, y, 206, 122, 26, 28, SEED_R + 2) < 1) return 'savanna';
+  if (blob(x, y, 204, 190, 24, 28, SEED_R + 3) < 1) return 'cherry';
+  if (x < 93 + (fbm(y * .05 + .7, 5.5, 3, SEED_R + 4) - .5) * 16 && y > 149 + (fbm(x * .05 + 2.9, 8.1, 3, SEED_R + 5) - .5) * 14) return 'snowy';
+  if (blob(x, y, 48, 54, 28, 26, SEED_R + 6) < 1) return 'badlands';
+  if (blob(x, y, 160, 40, 31, 29, SEED_R + 7) < 1) return 'desert';
+  if (blob(x, y, 68, 110, 24, 22, SEED_R + 8) < 1) return 'swamp';
+  if (x <= 11 || Math.abs(x - riverX(y)) <= 5) return 'beach';
   if (inMount(x, y)) return 'mountains';
-  const rx = 24 + Math.round(Math.sin(y * .12) * 3) + Math.round(Math.sin(y * .037) * 6);
-  const coast = Math.abs(x - rx);
-  if (coast <= 5) return 'beach';
   const { temp: t, moist: m } = climate(x, y);
-  // Krainy fabularne mają stałe regiony, żeby wioski zawsze pasowały do otoczenia.
-  if (x > 188 && y > 162 && y < 218) return 'cherry';
-  if (x < 92 && y > 148) return 'snowy';
-  if (x > 118 && x < 176 && y > 150 && y < 214) return 'jungle';
-  if (x > 182 && x < 230 && y > 98 && y < 146) return 'savanna';
-  if (x > 20 && x < 74 && y > 38 && y < 74) return 'badlands';
-  if (x > 118 && x < 192 && y < 82 && Math.hypot((x - 160) / 24, (y - 38) / 30) + (hash(Math.floor(x / 4), Math.floor(y / 4)) - .5) * .5 + (hash(x, y) - .5) * .1 < 1) return 'desert';
-  if (x < 104 && y > 84 && y < 142 && m > .05) return 'swamp';
-  if (t > 1.05 && m < -.25) return 'savanna';
-  if (m > .55 && t < .15) return 'dark_forest';
-  if (m > .15 && t < -.65) return 'snowy';
-  if (m < -.35 && t > .45) return 'desert';
-  if (t < -.1 && m > -.15) return 'forest';
-  if (t > -.05 && t < .8 && m > -.02 && m < .48) return 'meadow';
+  if (t > .34 && m < -.08) return 'desert';
+  if (t > .34) return m > .28 ? 'jungle' : 'savanna';
+  if (t > .2) return m > .25 ? 'jungle' : 'savanna';
+  if (t < -.34) return m > .18 ? 'snowy' : 'forest';
+  if (m > .3) return t > .05 ? 'swamp' : 'dark_forest';
+  if (m > .08) return t < -.1 ? 'forest' : 'meadow';
+  if (t < -.05) return 'forest';
+  if (m > -.04) return 'meadow';
   return 'plains';
 }
 export const BIOME_NAMES = {
@@ -196,17 +264,24 @@ export const islandAt = (x, y) => {
   return null;
 };
 export const isWaterTile = (x, y) => tileAt(x, y) === 'water';
-// Losowe (ale deterministyczne wg WORLD_SEED) przesunięcie budynków w obrębie wsi; domy nie nakładają się na siebie ani na zarezerwowane pola.
+// Losowe (ale deterministyczne wg WORLD_SEED) przesunięcie budynków w obrębie wsi; domy nie nakładają się na siebie,
+// nie stoją w wodzie i nie wchodzą na zarezerwowane pola.
 const jitterStructs = () => {
   const rnd = seeded(WORLD_SEED), placed = [];
   const overlaps = (a, b, pad = 2) => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
   const reserved = s => s.t === 'mine' || s.t === 'farm' || !['house', 'stall', 'torch', 'hay'].includes(s.t) || s.id === 'mayor';
+  // Budynek nie może stać w rzece/oceanie ani na ich brzegach.
+  const wetBox = c => {
+    for (let y = c.y - 1; y <= c.y + c.h; y++) for (let x = c.x - 1; x <= c.x + c.w; x++) if (riverMask(x, y)) return true;
+    return false;
+  };
   return BASE_STRUCTS.map(s => {
     if (reserved(s)) { placed.push(s); return s; }
     let best = s;
     for (let i = 0; i < 24; i++) {
       const c = { ...s, x: s.x + Math.round((rnd() - .5) * 10), y: s.y + Math.round((rnd() - .5) * 8) };
       if (c.x < 30 && c.x > 5 && c.y > 17 && c.y < 22) continue;
+      if (wetBox(c)) continue;
       if (!placed.some(p => overlaps(c, p, s.t === 'house' ? 2 : 0))) { best = c; break; }
     }
     placed.push(best);
@@ -225,19 +300,12 @@ const structShift = (bx, by) => {
   if (best === null || bd > 14) return { dx: 0, dy: 0 };
   return { dx: STRUCTS[best].x - BASE_STRUCTS[best].x, dy: STRUCTS[best].y - BASE_STRUCTS[best].y };
 };
-// Wysokość gór: gładki szum + odległość od środka masywu. Wyżej = ciemniejsze piętro.
-const vnoise = (x, y) => {
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-};
+// Wysokość gór: gładki szum + odległość od kotwic pasm. Wyżej = ciemniejsze piętro.
 export const mountainLevel = (x, y) => {
   if (!inMount(x, y)) return 0;
   if (x >= 42 && x <= 52 && y >= 15 && y <= 23) return 1; // równy plac u stóp klifu
-  const d = Math.min(1, Math.hypot((x - 64) / 24, (y - 21) / 17));
-  const h = (1 - d) * .55 + vnoise(x * .07, y * .07) * .45;
-  return h < .42 ? 1 : h < .52 ? 2 : h < .62 ? 3 : 4;
+  const h = mountainRaw(x, y) * .72 + fbm(x * .06 + 5.5, y * .06 + 2.2, 4, SEED_H + 41) * .42;
+  return h < .38 ? 1 : h < .5 ? 2 : h < .62 ? 3 : 4;
 };
 // Powierzchnia skalna: szczyty i strome półki. Reszta to trawiaste tarasy.
 export const mountainRocky = (x, y) => mountainLevel(x, y) === 4;
@@ -249,7 +317,7 @@ export const shiftWithStructs = list => list.map(o => {
   return dx || dy ? { ...o, x: o.x + dx, y: o.y + dy } : o;
 });
 export const MINE_STRUCT = STRUCTS.find(s => s.t === 'mine');
-export const isRiver = (x, y) => Math.abs(x - (24 + Math.round(Math.sin(y * .12) * 3) + Math.round(Math.sin(y * .037) * 6))) <= 2;
+export const isRiver = (x, y) => Math.abs(x - riverX(y)) <= 2;
 
 export const PLACES = shiftWithStructs([
   { id: 'mine', name: 'Kopalnia Głębin', x: 46, y: 19, kind: 'mine', color: '#ffcf7a' },
@@ -362,9 +430,16 @@ function computeTileAt(x, y) {
   if (Number(x) >= 20000 && Number(y) < 10000) return interiorTileAt(x, y);
   if (isMine(x, y)) return mineTileAt(x, y);
   if (Math.abs(y - 19) < 1 && x > 10 && x < 44) return 'path'; // droga + most do kopalni
-  const rx = 24 + Math.round(Math.sin(y * .12) * 3) + Math.round(Math.sin(y * .037) * 6);
+  // Ścieżki w wioskach (krzyż na środku) — nad rzeką tworzą mosty, ale nie wchodzą w ocean.
+  for (const v of VILLAGES) {
+    const dx = Math.abs(x - v.x), dy = Math.abs(y - v.y);
+    if (dx <= v.r && dy <= v.r && (dx <= 1 || dy <= 1) && x >= 10) return 'path';
+  }
+  const rx = riverX(y);
   if (Math.abs(x - rx) < 2) return 'water';
   if (Math.abs(x - rx) === 2) return 'bank';
+  if (lakeAt(x, y)) return 'water';
+  if (lakeShoreAt(x, y)) return 'sand';
   const isl = islandAt(x, y);
   if (isl) return isl;
   // Zachodnie wybrzeże: ocean (na południu szerszy — trasa łódką do wysp)
@@ -1252,7 +1327,7 @@ export const MOB_TYPES = {
   ravager: { name: 'Ravager Areny', hp: 60, dmg: 9, speed: .010, xp: 70, color: '#6a5a4a' },
   arena_champion: { name: 'Mistrz Koloseum', hp: 140, dmg: 12, speed: .009, xp: 180, color: '#c8a04a', boss: true },
 };
-export const MOB_SPAWNS = [
+export const MOB_SPAWNS = nudgeFree([
   // Kopalnia: każda komora ma własnych lokatorów (rzadziej niż dawniej — jaskinie mają być przejściowe).
   { id: 'm-z1', type: 'zombie', x: MINE_OFFSET + 18, y: MINE_OFFSET + 22 },
   { id: 'm-z2', type: 'zombie', x: MINE_OFFSET + 33, y: MINE_OFFSET + 22 },
@@ -1277,7 +1352,7 @@ export const MOB_SPAWNS = [
   { id: 'w-sl1', type: 'slime', x: 118, y: 152 },
   { id: 'w-e1', type: 'enderman', x: 182, y: 176 },
   { id: 'w-c1', type: 'creeper', x: 32, y: 58 },
-];
+]);
 export const LOOT_TABLES = {
   zombie: [
     { key: 'rotten_flesh', min: 1, max: 2, chance: 1 }, { key: 'bone', min: 1, max: 1, chance: .35 },
@@ -1400,7 +1475,7 @@ export const ANIMAL_TYPES = {
   donkey: { name: 'Osioł', hp: 16, color: '#9a9088', speed: .55, breedFood: 'apple', drops: [{ key: 'leather', min: 1, max: 2, chance: 1 }] },
   bee: { name: 'Pszczoła', hp: 6, color: '#f0c21e', speed: .6, breedFood: 'flower', drops: [{ key: 'honeycomb', min: 1, max: 1, chance: .6 }] },
 };
-export const ANIMAL_SPAWNS = [
+export const ANIMAL_SPAWNS = nudgeFree([
   { id: 'a-cow1', type: 'cow', x: 30, y: 34 }, { id: 'a-cow2', type: 'cow', x: 33, y: 36 },
   { id: 'a-pig1', type: 'pig', x: 14, y: 22 }, { id: 'a-pig2', type: 'pig', x: 16, y: 24 },
   { id: 'a-chicken1', type: 'chicken', x: 9, y: 18 }, { id: 'a-chicken2', type: 'chicken', x: 11, y: 20 },
@@ -1409,7 +1484,7 @@ export const ANIMAL_SPAWNS = [
   { id: 'a-horse1', type: 'horse', x: 200, y: 124 }, { id: 'a-horse2', type: 'horse', x: 203, y: 126 },
   { id: 'a-donkey1', type: 'donkey', x: 152, y: 44 }, { id: 'a-donkey2', type: 'donkey', x: 155, y: 42 },
   { id: 'a-bee1', type: 'bee', x: 206, y: 118 }, { id: 'a-bee2', type: 'bee', x: 209, y: 190 },
-];
+]);
 export const ANIMAL_SPEED = { cow: .25, pig: .3, chicken: .45, sheep: .3, wolf: .9, horse: .8, donkey: .6, bee: .7 };
 export const ANIMAL_BREED_MS = 60000;
 export const ANIMAL_EGG_MS = 120000;

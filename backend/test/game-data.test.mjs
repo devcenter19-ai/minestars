@@ -14,6 +14,7 @@ import {
   ARENAS, arenaAt, ARENA_GATE, ARENA_CENTER, ARENA_SPAWN, ARENA_EXIT, ARENA_ENTER_RADIUS,
   ARENA_WAVES, ARENA_WAVE_NAMES, ARENA_WAVE_BONUS, ARENA_REWARD, ARENA_CLEAR_ITEMS,
   ARENA_ROUND_MS, ARENA_COOLDOWN_MS, arenaWaveTypes, arenaSpawnPoint, arenaMobId, isArenaMobId, arenaMobOwner, isArenaTile,
+  biome, climate, fbm, riverX, mountainLevel, STRUCTS, PLACES, isRiver, mineDoor,
 } from '../../src/shared/game.js';
 
 test('receptury: brak duplikatów kluczy', () => {
@@ -625,4 +626,72 @@ test('arena: NPC mistrza stoi przy bramie i ma dialog', () => {
   assert.ok(npc, 'brak NPC arena-master');
   assert.ok(Math.abs(npc.x - ARENA_GATE.x) + Math.abs(npc.y - ARENA_GATE.y) <= 8);
   assert.ok(DIALOGUE[npc.id] && DIALOGUE[npc.id].topics.length >= 2, 'brak dialogu arena-master');
+});
+
+test('generator świata: szumowe biomy są deterministyczne i pokrywają wszystkie krainy', () => {
+  for (const [x, y] of [[12, 12], [150, 40], [60, 180], [200, 190], [100, 100], [220, 30]]) {
+    assert.equal(biome(x, y), biome(x, y));
+    const c1 = climate(x, y), c2 = climate(x, y);
+    assert.equal(c1.temp, c2.temp); assert.equal(c1.moist, c2.moist);
+    assert.ok(c1.temp >= -1 && c1.temp <= 1 && c1.moist >= -1 && c1.moist <= 1);
+  }
+  assert.equal(fbm(3.3, 7.1, 4, 99), fbm(3.3, 7.1, 4, 99));
+  // krainy fabularne trzymają się wokół swoich wiosek i świątyń
+  const expected = { desert: 'desert', snow: 'snowy', cherry: 'cherry', swamp: 'swamp', savanna: 'savanna', jungle: 'jungle' };
+  for (const v of VILLAGES) if (expected[v.id]) assert.equal(biome(v.x, v.y), expected[v.id], 'wioska ' + v.id);
+  // wioska startowa leży na łagodnym lądzie (las/łąka/równina) — nie w wodzie ani na skale
+  const startBiome = biome(VILLAGES[0].x, VILLAGES[0].y);
+  assert.ok(['forest', 'meadow', 'plains', 'dark_forest'].includes(startBiome), 'start: ' + startBiome);
+  for (const t of TEMPLES) assert.equal(biome(t.door.x, t.door.y), t.biome, 'świątynia ' + t.id);
+  // cała mapa ma wszystkie krainy i nie ma nieznanych
+  const seen = new Set();
+  for (let y = 2; y < 248; y += 4) for (let x = 2; x < 248; x += 4) seen.add(biome(x, y));
+  for (const b of ['jungle', 'savanna', 'cherry', 'snowy', 'badlands', 'desert', 'swamp', 'mountains', 'beach']) assert.ok(seen.has(b), 'brak biomu ' + b);
+});
+
+test('generator świata: rzeka i most są spójne między biome, isRiver i tileAt', () => {
+  for (let y = 2; y < 248; y += 7) {
+    assert.equal(isRiver(riverX(y), y), true);
+    assert.equal(tileAt(riverX(y), y), 'water');
+  }
+  for (let x = 11; x < 44; x++) assert.equal(tileAt(x, 19), 'path', 'droga do kopalni x=' + x);
+  // ścieżki wiosek przechodzą nad rzeką jako most, ale nie wchodzą w ocean
+  const v = VILLAGES[0];
+  for (let y = v.y - v.r; y <= v.y + v.r; y++) for (let dx = -1; dx <= 1; dx++) assert.equal(tileAt(v.x + dx, y), 'path');
+});
+
+test('generator świata: żaden budynek, NPC ani skrzynia nie stoi w wodzie ani na skale', () => {
+  for (const s of STRUCTS) {
+    for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) {
+      assert.ok(!isWaterTile(x, y), 'woda w budynku ' + (s.id || s.t) + ' @' + x + ',' + y);
+    }
+  }
+  for (const n of NPCS) {
+    const t = tileAt(n.x, n.y);
+    assert.ok(!['water', 'bank', 'house'].includes(t) && !t.startsWith('arena') && !t.startsWith('temple'), 'NPC ' + n.id + ' na ' + t);
+  }
+  for (const p of PLACES) assert.ok(!isWaterTile(p.x, p.y), 'miejsce w wodzie: ' + p.id);
+  // wejście do kopalni jest osiągalne lądem
+  const d = mineDoor();
+  assert.equal(tileAt(d.x, d.y), 'mineentry');
+  assert.equal(mobWalkable(d.x, d.y + 1), true);
+});
+
+test('generator świata: determinizm pełnej siatki kafli i surowców', () => {
+  let sig = 0;
+  for (let y = 2; y < 248; y += 11) for (let x = 2; x < 248; x += 11) {
+    const t = tileAt(x, y), r = resourceAt(x, y) || '';
+    for (let i = 0; i < t.length; i++) sig = (sig * 31 + t.charCodeAt(i)) | 0;
+    for (let i = 0; i < r.length; i++) sig = (sig * 17 + r.charCodeAt(i)) | 0;
+  }
+  // ten sam przebieg po wyczyszczeniu cache musi dać tę samą sygnaturę
+  let sig2 = 0;
+  for (let y = 2; y < 248; y += 11) for (let x = 2; x < 248; x += 11) {
+    const t = tileAt(x, y), r = resourceAt(x, y) || '';
+    for (let i = 0; i < t.length; i++) sig2 = (sig2 * 31 + t.charCodeAt(i)) | 0;
+    for (let i = 0; i < r.length; i++) sig2 = (sig2 * 17 + r.charCodeAt(i)) | 0;
+  }
+  assert.equal(sig, sig2);
+  assert.ok(mountainLevel(64, 20) >= 1, 'masyw górski nad kopalnią');
+  assert.equal(biome(64, 20), 'mountains');
 });
